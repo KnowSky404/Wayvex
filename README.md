@@ -1,8 +1,9 @@
 # Wayvex
 
-Wayvex is a clean-room Rust core for legitimate routing and health monitoring,
-independent of Ordo. This first workspace provides only offline command help.
-It reads no profiles and performs no network operations.
+Wayvex is a standalone, headless Rust routing core developed independently
+of Ordo. It evaluates local policy snapshots and synthetic health data offline.
+Decisions are descriptive only. Wayvex never resolves names, contacts an
+endpoint or changes system routes.
 
 ## Build and verify
 
@@ -27,23 +28,80 @@ cargo build --workspace --frozen
 cargo run --frozen -- --help
 ```
 
-No arguments, `-h` and `--help` print usage and exit 0. Other arguments
-produce a diagnostic on stderr and exit 2. The tests in `tests/cli.rs`
-exercise the compiled executable. Linux is the initial verification platform.
+## Try an offline decision
 
-## Architecture and next steps
+```sh
+cargo run --frozen -- validate tests/fixtures/policy.wvx
+cargo run --frozen -- explain tests/fixtures/policy.wvx host office.example
+cargo run --frozen -- explain tests/fixtures/policy.wvx ip 192.0.2.1
+```
 
-One Cargo package keeps the command boundary in `src/main.rs` without
-committing to a public library API. Keep argument handling and output there.
-Add pure domain modules only as their contracts become clear.
+The host example prints
 
-1. Define synthetic health observations and test missing and stale samples
-   with an explicit clock input.
-2. Specify deterministic route selection over those observations, including
-   ties and the case where no route qualifies.
+```text
+rule=office group=preferred candidate=west action=route reason=first-match/fresh-up
+```
 
-These milestones exclude protocols, sockets, capture, scanning, live profiles,
-provider integrations and deployment.
+The preferred group skips a missing observation. Its nested pool skips a
+stale observation and picks west before east in member order. Both are fresh.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Help, valid snapshot or a decision including intentional rejection |
+| 2 | Unsupported command or wrong argument count |
+| 3 | Unreadable file, invalid snapshot or invalid target |
+| 4 | Matched group has no available candidate |
+
+Help (no arguments, `-h` or `--help`), `valid` and decisions go to stdout.
+Usage and input errors go to stderr. Try `host down.example` with the
+same fixture for exit 4 or validate [cycle.wvx](tests/fixtures/cycle.wvx)
+for exit 3.
+
+## Snapshot version 1
+
+Use UTF-8 text with one declaration per line and ASCII whitespace between
+fields. Blank lines are ignored. The first line supplies the version, an
+explicit evaluation time and a maximum sample age, both in unsigned seconds.
+For example, this complete snapshot uses time 100 and maximum age 10.
+
+```text
+wayvex 1 100 10
+candidate west route 90 up
+candidate deny reject
+group pool west
+group preferred pool
+group safe deny
+rule office host office.example preferred
+default safe
+```
+
+- Candidate, group and rule IDs share one case-sensitive namespace. Use
+  ASCII letters, digits, underscores and hyphens. A lone `-` denotes no
+  matched rule in the output and is reserved. Forward references are allowed.
+- `candidate ID route [TIME up|down]` has at most one synthetic sample.
+  Missing samples, ages greater than the maximum and fresh down samples
+  give `missing`, `stale` and `down` respectively. Future times are invalid.
+  `candidate ID direct` and `candidate ID reject` are explicit terminal
+  choices that require no health sample.
+- `group ID MEMBER...` lists one or more candidates or groups in priority
+  order. Choose the first available member, including on ties. All references
+  must exist and the entire graph must be acyclic, even in unused groups.
+- `rule ID host NAME GROUP` matches an exact ASCII hostname ignoring case.
+  Use dot-separated labels of 1 to 63 letters, digits or interior hyphens,
+  up to 253 characters total. `rule ID ip ADDRESS GROUP` matches a parsed
+  IPv4 or IPv6 address. A numeric host remains distinct from an IP.
+- The first matching rule wins. Only a miss uses the required single
+  `default GROUP`, which must resolve to an available choice. If a matched
+  group is unavailable, the explanation identifies its first failed leaf.
+  Evaluation stops without trying later rules or the default.
+
+## Architecture
+
+One Cargo package keeps file access and CLI output in `src/main.rs`.
+The pure `config` module parses typed inputs. The pure `policy` module
+validates the graph, computes group choices once per snapshot and evaluates
+rules. Neither reads the system clock. Linux executable tests cover both
+commands. Version 1 has no transports, live probes or provider integrations.
 
 ## Contributing
 
