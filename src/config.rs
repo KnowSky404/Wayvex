@@ -36,9 +36,10 @@ impl Target {
 pub enum Candidate {
     Direct,
     Reject,
-    Route(Option<Sample>),
+    Route,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Sample {
     pub at: u64,
     pub up: bool,
@@ -50,8 +51,19 @@ pub struct Rule {
     pub group: String,
 }
 
+#[derive(Clone, PartialEq)]
+pub struct Health {
+    pub revision: u64,
+    pub samples: BTreeMap<String, Sample>,
+}
+
 pub struct Config {
     pub now: u64,
+    pub health: Health,
+    pub graph: Graph,
+}
+
+pub struct Graph {
     pub max_age: u64,
     pub candidates: BTreeMap<String, Candidate>,
     pub groups: BTreeMap<String, Vec<String>>,
@@ -76,19 +88,25 @@ pub fn parse(input: &str) -> Result<Config, String> {
     };
     let mut config = Config {
         now: seconds(now)?,
-        max_age: seconds(age)?,
-        candidates: BTreeMap::new(),
-        groups: BTreeMap::new(),
-        rules: Vec::new(),
-        default: String::new(),
+        health: Health {
+            revision: 1,
+            samples: BTreeMap::new(),
+        },
+        graph: Graph {
+            max_age: seconds(age)?,
+            candidates: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            rules: Vec::new(),
+            default: String::new(),
+        },
     };
     let mut ids = BTreeSet::new();
     for (line, fields) in lines {
         if let ["default", group] = fields.as_slice() {
-            if !config.default.is_empty() {
+            if !config.graph.default.is_empty() {
                 return Err(format!("line {line}: duplicate default"));
             }
-            config.default = group.to_string();
+            config.graph.default = group.to_string();
             continue;
         }
         let [kind, id, args @ ..] = fields.as_slice() else {
@@ -108,45 +126,46 @@ pub fn parse(input: &str) -> Result<Config, String> {
             .declare(kind, id, args)
             .map_err(|e| format!("line {line}: {e}"))?;
     }
-    if config.default.is_empty() {
+    if config.graph.default.is_empty() {
         return Err("missing default".into());
-    }
-    for group in std::iter::once(&config.default).chain(config.rules.iter().map(|r| &r.group)) {
-        if !config.groups.contains_key(group) {
-            return Err(format!("unknown group {group}"));
-        }
     }
     Ok(config)
 }
 
 impl Config {
     fn declare(&mut self, kind: &str, id: &str, args: &[&str]) -> Result<(), String> {
+        let graph = &mut self.graph;
         match (kind, args) {
             ("candidate", _) => {
                 let candidate = match args {
                     ["direct"] => Candidate::Direct,
                     ["reject"] => Candidate::Reject,
-                    ["route"] => Candidate::Route(None),
+                    ["route"] => Candidate::Route,
                     ["route", at, state @ ("up" | "down")] => {
                         let at = seconds(at)?;
                         if at > self.now {
                             return Err("future sample".into());
                         }
-                        Candidate::Route(Some(Sample {
-                            at,
-                            up: *state == "up",
-                        }))
+                        self.health.samples.insert(
+                            id.into(),
+                            Sample {
+                                at,
+                                up: *state == "up",
+                            },
+                        );
+                        Candidate::Route
                     }
                     _ => return Err("invalid candidate".into()),
                 };
-                self.candidates.insert(id.into(), candidate);
+                graph.candidates.insert(id.into(), candidate);
             }
             ("group", []) => return Err(format!("empty group {id}")),
             ("group", members) => {
-                self.groups
+                graph
+                    .groups
                     .insert(id.into(), members.iter().map(|s| s.to_string()).collect());
             }
-            ("rule", [kind, value, group]) => self.rules.push(Rule {
+            ("rule", [kind, value, group]) => graph.rules.push(Rule {
                 id: id.into(),
                 target: Target::parse(kind, value)?,
                 group: group.to_string(),
