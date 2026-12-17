@@ -25,6 +25,8 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
           persist-credentials: false
+          # Compare the event base and all published tags without a later fetch.
+          fetch-depth: 0
       - name: Verify checkout against the triggering commit
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -38,6 +40,12 @@ jobs:
           actual=$(git rev-parse HEAD)
           echo "Expected $expected, checked out $actual"
           test -n "$expected" && test "$actual" = "$expected"
+      - name: Check Wayvex release identity
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 -B scripts/test_check_release.py
+          python3 -B scripts/check_release.py --base "$BASE_SHA"
       - name: Load pinned toolchain
         run: rustc --version
       - run: cargo fmt --all --check
