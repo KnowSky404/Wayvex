@@ -1,0 +1,6 @@
+wayvex 1 100 10
+candidate deny reject
+group safe deny
+group a safe b
+group b a
+default safe
