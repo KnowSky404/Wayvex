@@ -107,10 +107,16 @@ default safe
 ## Architecture
 
 One Cargo package keeps file access and CLI output in `src/main.rs`.
-The pure `config` module parses typed inputs. The pure `policy` module
-validates the graph, computes group choices once per snapshot and evaluates
-rules. Neither reads the system clock. Linux executable tests cover both
-commands. Version 1 has no transports, live probes or provider integrations.
+The `config` module separates the static graph from the synthetic samples.
+The `policy` module validates the graph once. A runtime can reuse that
+graph across [health snapshots](docs/specs/health-snapshots.md). Each capture
+reads one injected time, checks a complete versioned sample map and computes
+group choices for that snapshot. Decisions and traces share those choices.
+
+The v1 CLI supplies revision 1 and the header's evaluation time on each run.
+Revisions are internal. Neither module reads the system clock. Linux
+executable tests cover both commands. Version 1 has no transports, live
+probes or provider integrations.
 
 ## Contributing
 

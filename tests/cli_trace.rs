@@ -159,3 +159,19 @@ default safe
         &events,
     );
 }
+
+#[test]
+fn compact_errors_survive_the_graph_and_snapshot_split() {
+    for (body, expected) in [
+        ("candidate bad route 101 up", "line 2: future sample\n"),
+        ("default absent", "unknown group absent\n"),
+        (
+            "candidate a route 89 up\ngroup g a\ndefault g",
+            "unusable default g: a is stale\n",
+        ),
+    ] {
+        let input = format!("wayvex 1 100 10\n{body}");
+        assert_eq!(explain(&input, false, 3), expected);
+        assert_eq!(explain(&input, true, 3), "invalid configuration\n");
+    }
+}

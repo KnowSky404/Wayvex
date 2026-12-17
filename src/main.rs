@@ -49,12 +49,16 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         }
     };
     let config = config::parse(&input).map_err(config_error)?;
-    let policy = Policy::compile(&config).map_err(config_error)?;
+    let policy = Policy::compile(&config.graph).map_err(config_error)?;
+    let snapshot = policy
+        .runtime()
+        .capture(config.health, || config.now)
+        .map_err(config_error)?;
     let Some(target) = target else {
         println!("valid");
         return Ok(0);
     };
-    let decision = policy.explain(&target);
+    let decision = snapshot.explain(&target);
     let (action, code) = match decision.action {
         Action::Direct => ("direct", 0),
         Action::Reject => ("reject", 0),
@@ -72,7 +76,7 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         decision.group, decision.candidate, decision.reason
     );
     if trace {
-        print_trace(rule, source, policy.trace(&decision));
+        print_trace(rule, source, decision.trace());
     }
     Ok(code)
 }

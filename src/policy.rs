@@ -1,4 +1,4 @@
-use crate::config::{Candidate, Config, Target};
+use crate::config::{Candidate, Graph, Health, Target};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
@@ -34,11 +34,22 @@ pub enum Visit {
 }
 
 pub struct Policy<'a> {
-    config: &'a Config,
+    graph: &'a Graph,
+    order: Vec<&'a str>,
+}
+
+pub struct Runtime<'a> {
+    policy: &'a Policy<'a>,
+    last: Option<(u64, Health)>,
+}
+
+pub struct Snapshot<'a> {
+    graph: &'a Graph,
     choices: BTreeMap<&'a str, Choice<'a>>,
 }
 
 pub struct Decision<'a> {
+    choices: &'a BTreeMap<&'a str, Choice<'a>>,
     pub rule: Option<&'a str>,
     pub group: &'a str,
     pub candidate: &'a str,
@@ -47,18 +58,104 @@ pub struct Decision<'a> {
 }
 
 impl<'a> Policy<'a> {
-    pub fn compile(config: &'a Config) -> Result<Self, String> {
+    pub fn compile(graph: &'a Graph) -> Result<Self, String> {
+        for group in std::iter::once(&graph.default).chain(graph.rules.iter().map(|r| &r.group)) {
+            if !graph.groups.contains_key(group) {
+                return Err(format!("unknown group {group}"));
+            }
+        }
+
+        let mut order = Vec::new();
+        let mut done = BTreeSet::new();
+        // Postorder traversal avoids recursion and orders shared subgroups once.
+        let mut active = BTreeSet::new();
+        for root in graph.groups.keys() {
+            let mut stack = vec![(root.as_str(), false)];
+            while let Some((id, visited)) = stack.pop() {
+                if graph.candidates.contains_key(id) || done.contains(id) {
+                    continue;
+                }
+                let members = graph
+                    .groups
+                    .get(id)
+                    .ok_or_else(|| format!("unknown member {id}"))?;
+                if members.is_empty() {
+                    return Err(format!("empty group {id}"));
+                }
+                if !visited {
+                    if !active.insert(id) {
+                        return Err(format!("group cycle at {id}"));
+                    }
+                    stack.push((id, true));
+                    stack.extend(members.iter().rev().map(|m| (m.as_str(), false)));
+                    continue;
+                }
+                active.remove(id);
+                done.insert(id);
+                order.push(id);
+            }
+        }
+        Ok(Self { graph, order })
+    }
+
+    pub fn runtime(&self) -> Runtime<'_> {
+        Runtime {
+            policy: self,
+            last: None,
+        }
+    }
+}
+
+impl<'a> Runtime<'a> {
+    /// Take one clock reading in the sample time domain. Only the latest
+    /// accepted input is retained, never an earlier decision or winner.
+    pub fn capture(
+        &mut self,
+        health: Health,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<Snapshot<'a>, String> {
+        let now = clock();
+        if health.revision == 0 {
+            return Err("invalid health revision".into());
+        }
+        if let Some((last_time, last)) = &self.last {
+            if now < *last_time {
+                return Err("evaluation time moved backwards".into());
+            }
+            if health.revision < last.revision
+                || (health.revision == last.revision && health != *last)
+            {
+                return Err("invalid health revision".into());
+            }
+        }
+        for (id, sample) in &health.samples {
+            if !matches!(self.policy.graph.candidates.get(id), Some(Candidate::Route)) {
+                return Err("invalid health candidate".into());
+            }
+            if sample.at > now {
+                return Err("future sample".into());
+            }
+        }
+        // A valid update remains authoritative even if its default is down.
+        let (_, health) = self.last.insert((now, health));
+        Snapshot::evaluate(self.policy, health, now)
+    }
+}
+
+impl<'a> Snapshot<'a> {
+    fn evaluate(policy: &Policy<'a>, health: &Health, now: u64) -> Result<Self, String> {
+        let graph = policy.graph;
         let mut choices = BTreeMap::new();
-        for (id, candidate) in &config.candidates {
+        for (id, candidate) in &graph.candidates {
             let (action, reason) = match candidate {
                 Candidate::Direct => (Action::Direct, "explicit-direct"),
                 Candidate::Reject => (Action::Reject, "explicit-reject"),
-                Candidate::Route(None) => (Action::Unavailable, "missing"),
-                Candidate::Route(Some(s)) if config.now - s.at > config.max_age => {
-                    (Action::Unavailable, "stale")
-                }
-                Candidate::Route(Some(s)) if !s.up => (Action::Unavailable, "down"),
-                Candidate::Route(Some(_)) => (Action::Route, "fresh-up"),
+                Candidate::Route => match health.samples.get(id) {
+                    None => (Action::Unavailable, "missing"),
+                    Some(s) if now - s.at > graph.max_age => (Action::Unavailable, "stale"),
+                    Some(s) if !s.up => (Action::Unavailable, "down"),
+                    Some(_) => (Action::Route, "fresh-up"),
+                },
             };
             choices.insert(
                 id.as_str(),
@@ -70,56 +167,36 @@ impl<'a> Policy<'a> {
                 },
             );
         }
-
-        // Postorder traversal avoids recursion and evaluates shared subgroups once.
-        let mut active = BTreeSet::new();
-        for root in config.groups.keys() {
-            let mut stack = vec![(root.as_str(), false)];
-            while let Some((id, visited)) = stack.pop() {
-                if choices.contains_key(id) {
-                    continue;
-                }
-                let members = config
-                    .groups
-                    .get(id)
-                    .ok_or_else(|| format!("unknown member {id}"))?;
-                if !visited {
-                    if !active.insert(id) {
-                        return Err(format!("group cycle at {id}"));
-                    }
-                    stack.push((id, true));
-                    stack.extend(members.iter().rev().map(|m| (m.as_str(), false)));
-                    continue;
-                }
-                active.remove(id);
-                // If none qualify, explain the first failed leaf in declaration order.
-                let winner = members.iter().position(|m| choices[m.as_str()].available());
-                let (index, examined) = match winner {
-                    Some(i) => (i, &members[..=i]),
-                    None => (0, members.as_slice()),
-                };
-                let choice = Choice {
-                    examined,
-                    ..choices[members[index].as_str()]
-                };
-                choices.insert(id, choice);
-            }
+        for &id in &policy.order {
+            let members = &graph.groups[id];
+            // If none qualify, explain the first failed leaf in declaration order.
+            let winner = members.iter().position(|m| choices[m.as_str()].available());
+            let (index, examined) = match winner {
+                Some(i) => (i, &members[..=i]),
+                None => (0, members.as_slice()),
+            };
+            let choice = Choice {
+                examined,
+                ..choices[members[index].as_str()]
+            };
+            choices.insert(id, choice);
         }
-        let fallback = choices[config.default.as_str()];
+        let fallback = choices[graph.default.as_str()];
         if !fallback.available() {
             return Err(format!(
                 "unusable default {}: {} is {}",
-                config.default, fallback.candidate, fallback.reason
+                graph.default, fallback.candidate, fallback.reason
             ));
         }
-        Ok(Self { config, choices })
+        Ok(Self { graph, choices })
     }
 
-    pub fn explain(&self, target: &Target) -> Decision<'a> {
-        let matched = self.config.rules.iter().find(|r| &r.target == target);
-        let group = matched.map_or(self.config.default.as_str(), |r| r.group.as_str());
+    pub fn explain(&self, target: &Target) -> Decision<'_> {
+        let matched = self.graph.rules.iter().find(|r| &r.target == target);
+        let group = matched.map_or(self.graph.default.as_str(), |r| r.group.as_str());
         let choice = self.choices[group];
         Decision {
+            choices: &self.choices,
             rule: matched.map(|r| r.id.as_str()),
             group,
             candidate: choice.candidate,
@@ -127,11 +204,13 @@ impl<'a> Policy<'a> {
             reason: choice.reason,
         }
     }
+}
 
+impl<'a> Decision<'a> {
     /// Depth-first visits to the recorded prefixes, with one cursor per
     /// active group. A caller can stop without expanding a shared subgraph.
-    pub fn trace(&self, decision: &Decision<'a>) -> impl Iterator<Item = (usize, &'a str, Visit)> {
-        let mut root = Some(decision.group);
+    pub fn trace(&self) -> impl Iterator<Item = (usize, &'a str, Visit)> {
+        let mut root = Some(self.group);
         let mut stack: Vec<std::slice::Iter<'a, String>> = Vec::new();
         std::iter::from_fn(move || {
             let id = loop {
@@ -162,7 +241,7 @@ impl<'a> Policy<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config;
+    use crate::config::{self, Sample};
 
     #[test]
     fn rejects_invalid_configurations() {
@@ -189,9 +268,175 @@ mod tests {
             ),
         ] {
             let input = format!("wayvex 1 10 5\n{body}");
-            let result = config::parse(&input).and_then(|c| Policy::compile(&c).map(|_| ()));
+            let result = config::parse(&input).and_then(|c| {
+                let policy = Policy::compile(&c.graph)?;
+                policy.runtime().capture(c.health, || c.now).map(|_| ())
+            });
             assert!(result.unwrap_err().contains(error), "{body}");
         }
         assert!(config::parse("wayvex 2 10 5\ncandidate c direct\ngroup g c\ndefault g").is_err());
+    }
+
+    const POLICY: &str = "wayvex 1 100 10
+candidate west route 90 up
+candidate east route 90 up
+candidate local direct
+group pool west east
+group preferred pool
+group bypass local
+rule first host x preferred
+rule retry host x bypass
+default bypass";
+
+    #[test]
+    fn one_clock_read_per_capture_and_stable_evidence_across_aging() {
+        let config = config::parse(POLICY).unwrap();
+        let policy = Policy::compile(&config.graph).unwrap();
+        let mut runtime = policy.runtime();
+        let target = Target::Host("x".into());
+        let mut reads = 0;
+        let mut tick = || {
+            reads += 1;
+            99 + reads
+        };
+        let fresh = runtime.capture(config.health.clone(), &mut tick).unwrap();
+        let first = fresh.explain(&target);
+        let stale = runtime.capture(config.health, &mut tick).unwrap();
+        let second = stale.explain(&target);
+        assert!(matches!(second.action, Action::Unavailable));
+        assert_eq!((second.candidate, second.reason), ("west", "stale"));
+        assert_eq!(second.trace().count(), 4);
+
+        // Consume the earlier decision's lazy evidence after the next capture.
+        assert!(matches!(first.action, Action::Route));
+        assert_eq!(first.candidate, "west");
+        let mut visits = first.trace();
+        assert!(matches!(
+            visits.nth(2),
+            Some((
+                2,
+                "west",
+                Visit::Candidate {
+                    selected: true,
+                    reason: "fresh-up"
+                }
+            ))
+        ));
+        assert!(visits.next().is_none());
+        assert_eq!(reads, 2);
+    }
+
+    #[test]
+    fn full_revisions_change_winners_without_retry_or_implicit_direct() {
+        let config = config::parse(POLICY).unwrap();
+        let policy = Policy::compile(&config.graph).unwrap();
+        let mut runtime = policy.runtime();
+        let target = Target::Host("x".into());
+        let mut health = config.health;
+        health.samples.get_mut("west").unwrap().up = false;
+        let down = runtime.capture(health.clone(), || 100).unwrap();
+        assert_eq!(down.explain(&target).candidate, "east");
+
+        health.revision += 1;
+        health.samples.clear();
+        let missing = runtime.capture(health.clone(), || 100).unwrap();
+        let failed = missing.explain(&target);
+        assert_eq!(failed.rule, Some("first"));
+        assert_eq!((failed.candidate, failed.reason), ("west", "missing"));
+        assert!(matches!(failed.action, Action::Unavailable));
+
+        health.revision += 1;
+        health
+            .samples
+            .insert("west".into(), Sample { at: 101, up: true });
+        let recovered = runtime.capture(health, || 101).unwrap();
+        let winner = recovered.explain(&target);
+        assert_eq!(winner.candidate, "west");
+        assert!(matches!(winner.action, Action::Route));
+        assert!(matches!(
+            down.explain(&target).trace().nth(2),
+            Some((
+                2,
+                "west",
+                Visit::Candidate {
+                    selected: false,
+                    reason: "down"
+                }
+            ))
+        ));
+    }
+
+    #[test]
+    fn malformed_updates_do_not_replace_the_last_accepted_input() {
+        let config = config::parse(POLICY).unwrap();
+        let policy = Policy::compile(&config.graph).unwrap();
+        let mut runtime = policy.runtime();
+        let mut health = config.health;
+        health.revision = 2;
+        runtime.capture(health.clone(), || 100).unwrap();
+
+        for id in ["unknown!", "pool", "local"] {
+            let mut invalid = health.clone();
+            invalid.revision = 3;
+            invalid
+                .samples
+                .insert(id.into(), Sample { at: 100, up: true });
+            assert_eq!(
+                runtime.capture(invalid, || 101).err().unwrap(),
+                "invalid health candidate"
+            );
+        }
+        let mut future = health.clone();
+        future.revision = 3;
+        future.samples.get_mut("east").unwrap().at = u64::MAX;
+        assert_eq!(
+            runtime.capture(future, || 101).err().unwrap(),
+            "future sample"
+        );
+        assert!(runtime.capture(health.clone(), || 99).is_err());
+        for revision in [0, 1, 2] {
+            let mut invalid = health.clone();
+            invalid.revision = revision;
+            invalid.samples.clear();
+            assert_eq!(
+                runtime.capture(invalid, || 100).err().unwrap(),
+                "invalid health revision"
+            );
+        }
+        assert!(runtime.capture(health, || 100).is_ok());
+    }
+
+    #[test]
+    fn losing_the_default_prevents_reuse_even_with_a_matching_healthy_rule() {
+        let config = config::parse(
+            "wayvex 1 0 0
+candidate ok direct
+candidate safe route 0 up
+group local ok
+group fallback safe
+rule first host x local
+default fallback",
+        )
+        .unwrap();
+        let policy = Policy::compile(&config.graph).unwrap();
+        let mut runtime = policy.runtime();
+        let old = config.health;
+        runtime.capture(old.clone(), || 0).unwrap();
+        let mut lost = old.clone();
+        lost.revision = 2;
+        lost.samples.get_mut("safe").unwrap().up = false;
+        assert_eq!(
+            runtime.capture(lost, || 0).err().unwrap(),
+            "unusable default fallback: safe is down"
+        );
+        assert!(runtime.capture(old.clone(), || 0).is_err());
+
+        let mut restored = old;
+        restored.revision = 3;
+        runtime.capture(restored.clone(), || 0).unwrap();
+        assert_eq!(
+            runtime.capture(restored, || u64::MAX).err().unwrap(),
+            "unusable default fallback: safe is stale"
+        );
     }
 }
