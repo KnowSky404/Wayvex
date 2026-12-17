@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "wayvex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
