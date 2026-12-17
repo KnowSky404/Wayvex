@@ -130,3 +130,65 @@ Keep toolchain updates in the pin file and review any dependency change
 with its `Cargo.lock` diff. Run the checks above and include the tested
 commit, results and limitations in the handoff. See [AGENTS.md](AGENTS.md)
 for review gates and [LICENSE](LICENSE) for MPL-2.0 terms.
+
+### Coordinate offline changes
+
+One lead owns scope, progress, integration and delivery, even solo. Before
+coding, pin the base SHA and one spec revision in a worktree-local ignored
+record or an authorized issue or PR. Share only sanitized handoffs when
+authorized. For material features use [project specs](docs/specs/) to record
+the problem, non-goals, constraints, interfaces, failure behavior, decisions
+and observable tests with stable acceptance IDs. Small edits can use task criteria alone.
+Escalate unresolved scope, risk or permission decisions to the Owner.
+
+Choose complexity separately from [risk and review gates](AGENTS.md).
+Reassess both when scope changes. A one-line CI trust fix can be C0/R3.
+
+| Complexity | Execution |
+| --- | --- |
+| C0 · single edit | Lead works solo and checks the result. |
+| C1 · bounded module | Lead may delegate a focused investigation or test. |
+| C2 · several components | Assign one contract owner, then delegate independent work by default. |
+| C3 · migration | Order milestones by dependency and delegate ready work within each by default. |
+
+Start with parallel investigation, test design or review where useful.
+Bound assignments by available resources and access. If workers are
+unavailable or coordination costs outweigh independent work, record why
+and sequence eligible tasks. For example, migrate the graph, then snapshot
+evaluation, then CLI compatibility. Keep missing reviews or checks pending
+and block integration. Distinguish executed work from simulations.
+
+### Assign and integrate
+
+For each task record its ID, owner, worktree, dependencies, allowed writes
+(or read-only), acceptance IDs, deliverable, check and status in the task
+record. Track ready, active, blocked and verified tasks. Start only when
+dependencies are satisfied. Prefer separate worktrees and build directories.
+Serialize writes to the same file across all worktrees, including fixtures,
+generated files, lockfiles and CI. In a shared checkout only the lead stages
+and commits. Protect unrelated edits.
+
+For example, consider a C2/R2 change to [synthetic health](docs/specs/health-snapshots.md).
+Agree on H1 (west wins at the age boundary) and H2 (an unavailable match stops
+with exit 4, even with a later direct rule). These are example assignments.
+
+| Task and owner | Depends on | Worktree and exclusive writes | Deliverable and check |
+| --- | --- | --- | --- |
+| T1 config | Agreed spec | config · `src/config.rs` | Freeze `Health` and `Sample` for H1/H2 and check parsing. |
+| T2 engine | T1 | engine · `src/policy.rs` | Evaluate one view and test H1/H2 in the module. |
+| T3 CLI | T1 | cli · `src/main.rs` | Preserve summary, trace and exit codes for H1/H2. |
+| T4 QA | T1 | qa · `tests/cli_policy.rs` | Assert H1/H2 with `office.example` and `down.example` against the combined CLI. |
+
+QA can design tests after T1. Run them after T2 and T3 are integrated.
+The lead shares the same contract revision with all workers. If it changes,
+pause dependents, resolve the decision, revise the spec and revalidate
+affected tasks without silently weakening criteria. Each worker returns the
+patch or SHA, scope, commands, results, findings and blockers.
+
+The lead reviews each diff and affected context, integrates in dependency
+order and checks the combined candidate against the current base and head.
+Verify named refs and full SHA-256 IDs. PR CI tests the head, so check the
+provisional merge and its parents separately. Rerun affected checks after
+changes. Record each ID as pass, fail or pending with evidence, tested
+revision, reviewer and scope. Include remaining gates and Owner actions
+in the handoff. A second pass by the author cannot satisfy independent review.
