@@ -13,6 +13,12 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   `cargo clippy --workspace --all-targets --frozen -- -D warnings`,
   `cargo test --workspace --frozen` and `cargo build --workspace --frozen`.
   Smoke test with `cargo run --frozen -- --help`.
+- For releases follow [Manifest §6](https://github.com/KnowSky404/Manifest/blob/b6a1fd6f8857e8bfa564b4e92aa69079eebafa51/docs/AI_NATIVE_DEVELOPMENT_WORKFLOW.md#6-candidate-and-release-management)
+  and [the local checklist](docs/releases.md). Run
+  `python3 -B scripts/test_check_release.py` and
+  `python3 -B scripts/check_release.py`. Check proposed tags with `--tag vVERSION`.
+  Use strict SemVer from Cargo.toml, review compatibility manually and preserve
+  published history. Get separate approval for tagging and signing.
 - Review staged changes and affected context before atomic Conventional Commits.
   Record results, findings, fixes, commits and blockers. Require CI on the
   current integration candidate and remote review for runtime or policy changes.
