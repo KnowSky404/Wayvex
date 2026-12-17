@@ -34,6 +34,7 @@ cargo run --frozen -- --help
 cargo run --frozen -- validate tests/fixtures/policy.wvx
 cargo run --frozen -- explain tests/fixtures/policy.wvx host office.example
 cargo run --frozen -- explain tests/fixtures/policy.wvx ip 192.0.2.1
+cargo run --frozen -- explain tests/fixtures/policy.wvx host office.example --trace
 ```
 
 The host example prints
@@ -44,6 +45,14 @@ rule=office group=preferred candidate=west action=route reason=first-match/fresh
 
 The preferred group skips a missing observation. Its nested pool skips a
 stale observation and picks west before east in member order. Both are fresh.
+
+Append `--trace` to a host or IP explanation to see the rule or default,
+groups and candidates examined in order after the usual decision line.
+Only use public IDs. The [trace](docs/specs/policy-observability.md)
+stops at 64 events or before an ID longer than 64 bytes and prints
+`trace truncated` if anything was omitted. The summary and exit code
+stay the same. Trace mode reports invalid snapshots as `invalid configuration`
+without repeating invalid references.
 
 | Exit | Meaning |
 | --- | --- |

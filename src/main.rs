@@ -2,20 +2,20 @@ mod config;
 mod policy;
 
 use config::Target;
-use policy::{Action, Policy};
+use policy::{Action, Policy, Visit};
 use std::{env, ffi::OsString, fs, process::ExitCode};
 
 const HELP: &str = "Wayvex — offline policy evaluation
 
 Usage: wayvex [--help]
        wayvex validate FILE
-       wayvex explain FILE host NAME
-       wayvex explain FILE ip ADDRESS
+       wayvex explain FILE host NAME [--trace]
+       wayvex explain FILE ip ADDRESS [--trace]
 
 Exit codes: 0 success, 2 usage, 3 invalid or unreadable input, 4 unavailable";
 
 fn run(args: &[OsString]) -> Result<u8, String> {
-    let (file, target) = match args {
+    let (file, target, trace) = match args {
         [] => {
             println!("{HELP}");
             return Ok(0);
@@ -24,13 +24,15 @@ fn run(args: &[OsString]) -> Result<u8, String> {
             println!("{HELP}");
             return Ok(0);
         }
-        [cmd, file] if cmd == "validate" => (file, None),
-        [cmd, file, kind, value] if cmd == "explain" => {
+        [cmd, file] if cmd == "validate" => (file, None, false),
+        [cmd, file, kind, value, flags @ ..]
+            if cmd == "explain" && (flags.is_empty() || flags == ["--trace"]) =>
+        {
             let target = Target::parse(
                 kind.to_str().unwrap_or_default(),
                 value.to_str().unwrap_or_default(),
             )?;
-            (file, Some(target))
+            (file, Some(target), !flags.is_empty())
         }
         _ => {
             eprintln!("Unsupported arguments. Try wayvex --help.");
@@ -38,8 +40,16 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         }
     };
     let input = fs::read_to_string(file).map_err(|e| format!("cannot read configuration: {e}"))?;
-    let config = config::parse(&input)?;
-    let policy = Policy::compile(&config)?;
+    // Legacy validation errors can contain raw reference tokens.
+    let config_error = |error: String| {
+        if trace {
+            "invalid configuration".to_owned()
+        } else {
+            error
+        }
+    };
+    let config = config::parse(&input).map_err(config_error)?;
+    let policy = Policy::compile(&config).map_err(config_error)?;
     let Some(target) = target else {
         println!("valid");
         return Ok(0);
@@ -51,24 +61,52 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         Action::Route => ("route", 0),
         Action::Unavailable => ("unavailable", 4),
     };
+    let rule = decision.rule.unwrap_or("-");
+    let source = if decision.rule.is_some() {
+        "first-match"
+    } else {
+        "default"
+    };
     println!(
-        "rule={} group={} candidate={} action={} reason={}/{}",
-        decision.rule.unwrap_or("-"),
-        decision.group,
-        decision.candidate,
-        action,
-        if decision.rule.is_some() {
-            "first-match"
-        } else {
-            "default"
-        },
-        decision.reason
+        "rule={rule} group={} candidate={} action={action} reason={source}/{}",
+        decision.group, decision.candidate, decision.reason
     );
+    if trace {
+        print_trace(rule, source, policy.trace(&decision));
+    }
     Ok(code)
 }
 
+fn print_trace<'a>(
+    rule: &str,
+    source: &str,
+    visits: impl Iterator<Item = (usize, &'a str, Visit)>,
+) {
+    const MAX_EVENTS: usize = 64;
+    const MAX_ID_BYTES: usize = 64;
+
+    if rule.len() > MAX_ID_BYTES {
+        println!("trace truncated");
+        return;
+    }
+    println!("trace rule={rule} source={source}");
+    for (index, (depth, id, visit)) in visits.enumerate() {
+        if index == MAX_EVENTS - 1 || id.len() > MAX_ID_BYTES {
+            println!("trace truncated");
+            break;
+        }
+        match visit {
+            Visit::Group => println!("trace depth={depth} group={id}"),
+            Visit::Candidate { selected, reason } => {
+                let status = if selected { "selected" } else { "skipped" };
+                println!("trace depth={depth} candidate={id} status={status} reason={reason}");
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let args: Vec<_> = env::args_os().skip(1).take(5).collect();
+    let args: Vec<_> = env::args_os().skip(1).take(6).collect();
     match run(&args) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {

@@ -8,7 +8,7 @@ fn check(args: &[&str], code: i32, expected: &str) {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
-    let (message, empty) = if code == 3 {
+    let (message, empty) = if matches!(code, 2 | 3) {
         (output.stderr, output.stdout)
     } else {
         (output.stdout, output.stderr)
@@ -84,5 +84,78 @@ fn unavailable_stops_evaluation_without_direct_or_default() {
         &["explain", POLICY, "ip", "2001:0db8:0:0::1"],
         4,
         "rule=missing group=unknown candidate=absent action=unavailable reason=first-match/missing",
+    );
+}
+
+#[test]
+fn trace_follows_only_the_examined_prefix_in_member_order() {
+    for _ in 0..2 {
+        check(
+            &["explain", POLICY, "host", "Office.EXAMPLE", "--trace"],
+            0,
+            "rule=office group=preferred candidate=west action=route reason=first-match/fresh-up
+trace rule=office source=first-match
+trace depth=0 group=preferred
+trace depth=1 candidate=absent status=skipped reason=missing
+trace depth=1 group=pool
+trace depth=2 candidate=old status=skipped reason=stale
+trace depth=2 candidate=west status=selected reason=fresh-up",
+        );
+    }
+}
+
+#[test]
+fn trace_distinguishes_default_direct_and_failed_match() {
+    check(
+        &["explain", POLICY, "ip", "192.0.2.2", "--trace"],
+        0,
+        "rule=- group=safe candidate=deny action=reject reason=default/explicit-reject
+trace rule=- source=default
+trace depth=0 group=safe
+trace depth=1 candidate=deny status=selected reason=explicit-reject",
+    );
+    check(
+        &["explain", POLICY, "host", "192.0.2.1", "--trace"],
+        0,
+        "rule=literal group=bypass candidate=local action=direct reason=first-match/explicit-direct
+trace rule=literal source=first-match
+trace depth=0 group=bypass
+trace depth=1 candidate=local status=selected reason=explicit-direct",
+    );
+    check(
+        &["explain", POLICY, "host", "down.example", "--trace"],
+        4,
+        "rule=offline group=outage candidate=failed action=unavailable reason=first-match/down
+trace rule=offline source=first-match
+trace depth=0 group=outage
+trace depth=1 candidate=failed status=skipped reason=down
+trace depth=1 candidate=absent status=skipped reason=missing",
+    );
+}
+
+#[test]
+fn trace_rejects_invalid_invocations_without_echoing_input() {
+    for args in [
+        vec!["validate", POLICY, "--trace"],
+        vec!["explain", POLICY, "host", "x", "--trace", "--trace"],
+        vec!["explain", POLICY, "host", "x", "private!"],
+    ] {
+        check(&args, 2, "Unsupported arguments. Try wayvex --help.");
+    }
+    check(
+        &["explain", POLICY, "host", "private!", "--trace"],
+        3,
+        "invalid host name",
+    );
+    check(
+        &[
+            "explain",
+            "tests/fixtures/cycle.wvx",
+            "host",
+            "x",
+            "--trace",
+        ],
+        3,
+        "invalid configuration",
     );
 }
