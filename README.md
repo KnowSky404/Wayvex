@@ -118,6 +118,12 @@ Revisions are internal. Neither module reads the system clock. Linux
 executable tests cover both commands. Version 1 has no transports, live
 probes or provider integrations.
 
+## Release checks
+
+The CLI version comes from `Cargo.toml`. Use Python 3.11+ and a complete
+Git checkout with current tags for the [read-only release checks](docs/releases.md).
+These checks run in CI alongside the frozen Rust suite. They never publish.
+
 ## Contributing
 
 Keep toolchain updates in the pin file and review any dependency change

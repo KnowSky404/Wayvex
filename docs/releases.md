@@ -1,0 +1,106 @@
+# Wayvex release checks
+
+Wayvex has one release unit, the `wayvex` Rust CLI, on one line including
+prereleases. The authoritative version is `[package].version` in
+`Cargo.toml`. The single local `wayvex` entry in `Cargo.lock` must agree
+exactly. Keep `publish = false`. The manifest version alone establishes
+neither a published release nor permission to publish.
+
+At adoption there are no Git tags, GitHub releases, release changelog or
+versioned distribution artifacts. Linux CI tests offline policy evaluation.
+Synthetic health revisions and the v1 input format have separate lifecycles.
+There is no live network beta. Private experiments are outside the release
+line. No Windows, macOS, mobile, package registry or installer channel is
+qualified. Define and review any future platform build numbers separately.
+
+## Choose the version manually
+
+The public contract covers the commands and arguments in the [README](../README.md),
+the v1 text grammar and validation rules, routing order, freshness and
+fail-closed behavior, stdout and stderr formats, bounded trace and exit codes.
+Review all changes since the last stable release on this line, or the entire
+contract before the first release. Record the highest impact, rationale and
+any breaking changes and migration steps in the PR. Commit types are hints.
+
+| Highest impact | Initial development (0.y.z) | Stable (1.0.0 and later) |
+| --- | --- | --- |
+| Incompatible change | Increase minor, reset patch | Increase major, reset minor and patch |
+| Compatible functionality or public deprecation | Increase minor, reset patch | Increase minor, reset patch |
+| Compatible fixes alone | Increase patch | Increase patch |
+
+Choose 1.0.0 for the first stable public commitment. No automated check
+decides compatibility. Review prerelease promotion against the same stable
+baseline, including changes across earlier previews.
+
+## Read-only preflight
+
+Use Python 3.11+ (standard library), Git with SHA-256 support and a complete
+checkout with current tags. No installation, credentials or network calls
+are needed by the checker. Run from the repository root.
+
+```sh
+python3 -B scripts/test_check_release.py
+python3 -B scripts/check_release.py
+python3 -B scripts/check_release.py --base "$(git rev-parse origin/main)"
+```
+
+The source check validates strict SemVer 2.0.0, manifest and lock identity,
+and history. Ordinary development can carry the exact latest tagged version.
+CI runs the tests and the base check inside **Rust checks** after verifying
+the event commit. It uses the PR base or previous main SHA. A changed source
+version triggers candidate checks with the proposed tag derived from it.
+A changed version must outrank the base even before the first tag. A
+missing base or shallow history fails the check.
+
+Before any separately authorized tag, verify the actual proposed spelling
+even when the source version has not changed. For example, this dry run
+uses the initial source version and creates no ref.
+
+```sh
+python3 -B scripts/check_release.py --tag v0.1.0
+```
+
+- Use exactly `v<VERSION>` for Git tags. Only tags take the lowercase
+  `v`. Use strict `MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]` everywhere
+  else. Numeric core and numeric prerelease fields disallow leading zeros.
+  Prerelease identifiers compare numerically or by ASCII with numeric first.
+  For example, `1.2.0-rc.2 < 1.2.0-rc.10 < 1.2.0`.
+- Every proposed tag must outrank **all** prior release tags. Build metadata
+  is ignored for precedence, so changing only metadata cannot create another
+  release. Exact identity checks include metadata. The local checker cannot
+  detect omitted remote tags. Compare the complete inventory with upstream
+  before acceptance and again before tagging. Stop on missing or moved refs.
+- Preserve all historical tags, releases and assets. Unclassified or
+  malformed tags block checks. Inventory the original refs, review their
+  scope and precedence mapping with the Owner, and test an explicit migration
+  rule before resuming. Never rewrite, delete, overwrite or retag history.
+- If a root `CHANGELOG.md` exists, the first release heading must be exactly
+  `## [VERSION]` after an optional `## [Unreleased]`. For each future
+  artifact supply `--artifact-version` with the exact version independently
+  read from its build metadata alongside `--tag`. The checker compares that
+  value only. Verify actual filenames, target, metadata, provenance, sizes,
+  SHA-256 digests, signatures and tag-to-commit association separately.
+  Block distribution if required metadata or verification is missing.
+
+## Acceptance and recovery
+
+PRE means isolated candidate acceptance. A SemVer suffix such as `-rc.1`
+describes version precedence and cannot establish acceptance. After current
+CI, independent and security reviews as required by [AGENTS.md](../AGENTS.md),
+verify a clean integrated candidate using the frozen build, tests and
+synthetic CLI smoke checks. Record SHA, tree, toolchain, lockfile, target,
+inputs, artifact digest when present and actual outcomes. Repeat affected
+checks if base, code, dependencies, configuration or build inputs change.
+
+Keep release, signing, tagging, publication and deployment separately
+authorized. This preflight grants none of them. Release only a verified
+integrated revision. Retain recovery and migration instructions and the
+previous verified build. Stop on any failed gate. For an authorized release,
+verify the delivered version and rerun CLI acceptance. On failure halt
+rollout, restore the prior compatible build or prepare a higher corrective
+version. Preserve published bytes and report the outcome.
+
+This release-only adoption follows
+[Manifest workflow §6](https://github.com/KnowSky404/Manifest/blob/b6a1fd6f8857e8bfa564b4e92aa69079eebafa51/docs/AI_NATIVE_DEVELOPMENT_WORKFLOW.md#6-candidate-and-release-management)
+and the [initialization standard](https://github.com/KnowSky404/Manifest/blob/b6a1fd6f8857e8bfa564b4e92aa69079eebafa51/docs/PROJECT_INITIALIZATION.md)
+at `b6a1fd6f8857e8bfa564b4e92aa69079eebafa51`. Review updates explicitly.
