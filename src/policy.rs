@@ -11,6 +11,9 @@ pub enum Action {
 
 #[derive(Clone, Copy)]
 struct Choice<'a> {
+    // Empty for a leaf. Groups borrow the prefix through the winner, or
+    // all members when unavailable, so tracing never repeats selection.
+    examined: &'a [String],
     candidate: &'a str,
     action: Action,
     reason: &'static str,
@@ -20,6 +23,14 @@ impl Choice<'_> {
     fn available(&self) -> bool {
         !matches!(self.action, Action::Unavailable)
     }
+}
+
+pub enum Visit {
+    Group,
+    Candidate {
+        selected: bool,
+        reason: &'static str,
+    },
 }
 
 pub struct Policy<'a> {
@@ -52,6 +63,7 @@ impl<'a> Policy<'a> {
             choices.insert(
                 id.as_str(),
                 Choice {
+                    examined: &[],
                     candidate: id,
                     action,
                     reason,
@@ -81,11 +93,15 @@ impl<'a> Policy<'a> {
                 }
                 active.remove(id);
                 // If none qualify, explain the first failed leaf in declaration order.
-                let choice = members
-                    .iter()
-                    .map(|m| choices[m.as_str()])
-                    .find(Choice::available)
-                    .unwrap_or_else(|| choices[members[0].as_str()]);
+                let winner = members.iter().position(|m| choices[m.as_str()].available());
+                let (index, examined) = match winner {
+                    Some(i) => (i, &members[..=i]),
+                    None => (0, members.as_slice()),
+                };
+                let choice = Choice {
+                    examined,
+                    ..choices[members[index].as_str()]
+                };
                 choices.insert(id, choice);
             }
         }
@@ -110,6 +126,36 @@ impl<'a> Policy<'a> {
             action: choice.action,
             reason: choice.reason,
         }
+    }
+
+    /// Depth-first visits to the recorded prefixes, with one cursor per
+    /// active group. A caller can stop without expanding a shared subgraph.
+    pub fn trace(&self, decision: &Decision<'a>) -> impl Iterator<Item = (usize, &'a str, Visit)> {
+        let mut root = Some(decision.group);
+        let mut stack: Vec<std::slice::Iter<'a, String>> = Vec::new();
+        std::iter::from_fn(move || {
+            let id = loop {
+                let Some(members) = stack.last_mut() else {
+                    break root.take()?;
+                };
+                if let Some(member) = members.next() {
+                    break member.as_str();
+                }
+                stack.pop();
+            };
+            let depth = stack.len();
+            let choice = self.choices[id];
+            let visit = if choice.examined.is_empty() {
+                Visit::Candidate {
+                    selected: choice.available(),
+                    reason: choice.reason,
+                }
+            } else {
+                stack.push(choice.examined.iter());
+                Visit::Group
+            };
+            Some((depth, id, visit))
+        })
     }
 }
 
