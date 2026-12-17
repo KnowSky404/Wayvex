@@ -1,18 +1,21 @@
 ## Objective and scope
 
-<!-- Include non-goals and relevant spec/issue. -->
+<!-- Lead, non-goals, shared spec/issue revision and interface owner. -->
 
 ## Risk and acceptance
 
-<!-- R0–R3, applicable criteria and checks. -->
+<!-- Classify C0–C3 and R0–R3 separately. Record execution mode or fallback reason.
+For delegated work link or list task ID, owner, worktree, dependencies, allowed writes,
+acceptance IDs, deliverable, check and status. -->
 
 ## Verification
 
-<!-- Commands, results, head/base, environment and unavailable checks. -->
+<!-- Map stable acceptance IDs to checks, evidence and pass/fail/pending.
+Include commands, environment, base/head, integration SHA, unavailable checks and simulations. -->
 
 ## Review and disposition
 
-<!-- Local review evidence, required independent/remote/security reviews, findings and deferrals. -->
+<!-- Local review evidence, independent/remote/security reviewers and scope, round, findings and deferrals. -->
 
 ## Release and rollback
 
@@ -20,4 +23,4 @@
 
 ## Handoff
 
-<!-- Commit SHAs, blockers, limitations and manual Owner actions. -->
+<!-- Patches or commit SHAs, changed scope, blockers, limitations and manual Owner actions. -->
