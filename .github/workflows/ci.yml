@@ -19,8 +19,25 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          # Match the repository format when checkout initializes the runner workspace.
+          GIT_DEFAULT_HASH: sha256
         with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
           persist-credentials: false
+      - name: Verify checkout against the triggering commit
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) expected="$PR_HEAD" ;;
+            push) expected="$PUSH_SHA" ;;
+            *) exit 1 ;;
+          esac
+          actual=$(git rev-parse HEAD)
+          echo "Expected $expected, checked out $actual"
+          test -n "$expected" && test "$actual" = "$expected"
       - name: Load pinned toolchain
         run: rustc --version
       - run: cargo fmt --all --check
