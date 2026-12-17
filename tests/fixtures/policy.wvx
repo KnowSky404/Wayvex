@@ -1,0 +1,24 @@
+wayvex 1 100 10
+candidate local direct
+candidate deny reject
+candidate east route 90 up
+candidate west route 90 up
+candidate old route 89 up
+candidate absent route
+candidate failed route 100 down
+group safe deny
+group bypass local
+group pool old west east
+group preferred absent pool
+group outage failed absent
+group expired old
+group unknown absent
+rule office host office.example preferred
+rule later host office.example bypass
+rule literal host 192.0.2.1 bypass
+rule address ip 192.0.2.1 preferred
+rule offline host down.example outage
+rule retry host down.example bypass
+rule stale host stale.example expired
+rule missing ip 2001:db8::1 unknown
+default safe
