@@ -1,6 +1,6 @@
 # Working on Wayvex
 
-Adopted [Manifest](https://github.com/KnowSky404/Manifest/tree/7a08e933a59b5ef65061a83779473468bebb269a)
+Adopted [Manifest](https://github.com/KnowSky404/Manifest/tree/274c622dcc3a506d1fc68bd3301c6f2e333af6c0)
 profiles base, cli and network in network-dev. Review any updates explicitly.
 
 - Start a short branch from verified upstream main. Preserve existing work.
@@ -17,14 +17,20 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   allowed files. One concurrent writer per file across worktrees. Pause
   dependents on contract changes. Review handoffs, integrate in order
   and verify each ID on the combined result.
-- Keep Wayvex independent of Ordo. Use synthetic offline inputs only.
-  No protocols, network access, capture, scanning, live profiles or providers.
-  Keep credentials and private data out of code, tests and logs.
+- Keep Wayvex independent of Ordo. Existing commands, their fixtures and
+  default checks remain offline and synthetic. The only protocol exception is
+  the TCP outbound profile in [the alpha spec](docs/specs/alpha-runtime.md).
+  Begin that implementation only after the contract and A02 are documented
+  and independently approved. Its interop tests are opt-in, isolated to
+  owned loopback peers, using synthetic inputs and ephemeral test data only.
+  No scanning, packet capture, live or unowned targets, real service profiles
+  or other protocols are in scope. Keep credentials and private data out of
+  code, tests and logs. No default CI network access or review gate is lifted.
 - Use the pinned Rust toolchain. Run `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets --frozen -- -D warnings`,
   `cargo test --workspace --frozen` and `cargo build --workspace --frozen`.
   Smoke test with `cargo run --frozen -- --help`.
-- For releases follow [Manifest §6](https://github.com/KnowSky404/Manifest/blob/7a08e933a59b5ef65061a83779473468bebb269a/docs/AI_NATIVE_DEVELOPMENT_WORKFLOW.md#6-candidate-and-release-management)
+- For releases follow [Manifest §6](https://github.com/KnowSky404/Manifest/blob/274c622dcc3a506d1fc68bd3301c6f2e333af6c0/docs/AI_NATIVE_DEVELOPMENT_WORKFLOW.md#6-candidate-and-release-management)
   and [the local checklist](docs/releases.md). Run
   `python3 -B scripts/test_check_release.py` and
   `python3 -B scripts/check_release.py`. Check proposed tags with `--tag vVERSION`.
