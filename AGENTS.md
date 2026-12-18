@@ -23,6 +23,10 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   Begin that implementation only after the contract and A02 are documented
   and independently approved. Its interop tests are opt-in, isolated to
   owned loopback peers, using synthetic inputs and ephemeral test data only.
+  An independently approved [offline codec contract](docs/specs/offline-vless-codec.md)
+  may separately permit only dependency-free in-memory VLESS framing over
+  synthetic fixtures. That exception does not permit authentication, REALITY,
+  networking, CLI changes, dependency changes or release, and cannot close A02.
   No scanning, packet capture, live or unowned targets, real service profiles
   or other protocols are in scope. Keep credentials and private data out of
   code, tests and logs. No default CI network access or review gate is lifted.
