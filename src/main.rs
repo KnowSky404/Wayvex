@@ -1,5 +1,7 @@
 mod config;
 mod policy;
+#[cfg(test)]
+mod vless_header;
 
 use config::Target;
 use policy::{Action, Policy, Visit};
