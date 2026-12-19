@@ -30,6 +30,10 @@ cargo run --frozen -- --help
 
 ## Try an offline decision
 
+Run `wayvex help validate` or `wayvex help explain` to see the available
+options and their order without reading a snapshot. The argument after
+`validate` or `explain` is always a file path, even when named `--help`.
+
 ```sh
 cargo run --frozen -- validate tests/fixtures/policy.wvx
 cargo run --frozen -- explain tests/fixtures/policy.wvx host office.example
@@ -61,7 +65,8 @@ without repeating invalid references.
 | 3 | Unreadable file, invalid snapshot or invalid target |
 | 4 | Matched group has no available candidate |
 
-Help (no arguments, `-h` or `--help`), `valid` and decisions go to stdout.
+Top-level help (no arguments, `-h` or `--help`), command help, `valid` and
+decisions go to stdout.
 Usage and input errors go to stderr. Try `host down.example` with the
 same fixture for exit 4 or validate [cycle.wvx](tests/fixtures/cycle.wvx)
 for exit 3.

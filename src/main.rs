@@ -23,6 +23,18 @@ Usage: wayvex [--help]
 
 Exit codes: 0 success, 2 usage, 3 invalid or unreadable input, 4 unavailable";
 
+const LIMIT_HELP: &str = "  --max-config-bytes N  Set the input cap (1 through 67108864 bytes).
+                        Place last. Omit for no input size limit.";
+
+const VALIDATE_HELP: &str = "Usage: wayvex validate FILE [--diagnostics] [--max-config-bytes N]
+
+  --diagnostics         Show the line and field for a malformed header.";
+
+const EXPLAIN_HELP: &str = "Usage: wayvex explain FILE host NAME [--trace] [--max-config-bytes N]
+       wayvex explain FILE ip ADDRESS [--trace] [--max-config-bytes N]
+
+  --trace               Show the rule and choices after the decision.";
+
 fn options(flags: &[OsString], mode: &str) -> Option<(bool, Option<u32>)> {
     let enabled = flags.first().is_some_and(|flag| flag == mode);
     let rest = if enabled { &flags[1..] } else { flags };
@@ -74,6 +86,15 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         }
         [flag] if flag == "-h" || flag == "--help" => {
             println!("{HELP}");
+            return Ok(0);
+        }
+        [cmd, topic] if cmd == "help" => {
+            let help = match topic.to_str() {
+                Some("validate") => VALIDATE_HELP,
+                Some("explain") => EXPLAIN_HELP,
+                _ => return usage_error(),
+            };
+            println!("{help}\n{LIMIT_HELP}");
             return Ok(0);
         }
         [cmd, file, flags @ ..] if cmd == "validate" => {
