@@ -233,3 +233,73 @@ fn diagnostics_still_validate_the_graph_and_reject_unsupported_options() {
         check(&args, 2, "Unsupported arguments. Try wayvex --help.");
     }
 }
+
+#[test]
+fn byte_limit_is_explicit_and_inclusive() {
+    use std::io::Write;
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("size-{}.wvx", std::process::id()));
+    let file = path.to_str().unwrap();
+    let mut bytes = include_bytes!("fixtures/policy.wvx").to_vec();
+    bytes.resize(1_048_577, b' ');
+    let mut fixture = std::fs::File::create_new(&path).unwrap();
+    fixture.write_all(&bytes).unwrap();
+    drop(fixture);
+
+    for limit in ["1048578", "67108864"] {
+        check(&["validate", file, "--max-config-bytes", limit], 0, "valid");
+    }
+    let error = "cannot read configuration: configuration exceeds byte limit";
+    for args in [
+        vec!["validate", file],
+        vec!["validate", file, "--diagnostics"],
+        vec!["explain", file, "host", "office.example"],
+        vec!["explain", file, "host", "office.example", "--trace"],
+    ] {
+        let run = |extra: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_wayvex"))
+                .args(&args)
+                .args(extra)
+                .output()
+                .unwrap()
+        };
+        let original = run(&[]);
+        assert!(original.status.success());
+        assert_eq!(run(&["--max-config-bytes", "1048577"]), original);
+        let limited = run(&["--max-config-bytes", "1048576"]);
+        assert_eq!(limited.status.code(), Some(3));
+        assert!(limited.stdout.is_empty());
+        assert_eq!(limited.stderr, format!("{error}\n").as_bytes());
+    }
+    std::fs::remove_file(path).unwrap();
+    check(&["validate", POLICY, "--max-config-bytes", "1"], 3, error);
+}
+
+#[test]
+fn invalid_byte_limits_are_usage_errors() {
+    let flag = "--max-config-bytes";
+    let usage = "Unsupported arguments. Try wayvex --help.";
+    for value in [
+        "",
+        "0",
+        "-1",
+        "+1",
+        " 1",
+        "1k",
+        "67108865",
+        "18446744073709551616",
+    ] {
+        check(&["validate", POLICY, flag, value], 2, usage);
+    }
+    for args in [
+        vec!["validate", POLICY, flag],
+        vec!["validate", POLICY, flag, "1", flag, "2"],
+        vec!["validate", POLICY, flag, "1", "--diagnostics"],
+        vec![
+            "explain", POLICY, "host", "a", "--trace", flag, "1", "extra",
+        ],
+    ] {
+        check(&args, 2, usage);
+    }
+}
