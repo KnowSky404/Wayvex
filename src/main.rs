@@ -5,7 +5,14 @@ mod vless_header;
 
 use config::Target;
 use policy::{Action, Policy, Visit};
-use std::{env, ffi::OsString, fs, process::ExitCode};
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, Read},
+    path::Path,
+    process::ExitCode,
+};
 
 const HELP: &str = "Wayvex — offline policy evaluation
 
@@ -16,8 +23,51 @@ Usage: wayvex [--help]
 
 Exit codes: 0 success, 2 usage, 3 invalid or unreadable input, 4 unavailable";
 
+fn options(flags: &[OsString], mode: &str) -> Option<(bool, Option<u32>)> {
+    let enabled = flags.first().is_some_and(|flag| flag == mode);
+    let rest = if enabled { &flags[1..] } else { flags };
+    match rest {
+        [] => Some((enabled, None)),
+        [flag, value] if flag == "--max-config-bytes" => {
+            let digits = value.to_str()?;
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let limit = digits.parse::<u32>().ok()?;
+            (1..=64 * 1024 * 1024)
+                .contains(&limit)
+                .then_some((enabled, Some(limit)))
+        }
+        _ => None,
+    }
+}
+
+fn read_config(path: &Path, limit: Option<u32>) -> io::Result<String> {
+    let Some(limit) = limit else {
+        return fs::read_to_string(path);
+    };
+    // Read one extra byte to distinguish an exact fit from a truncated snapshot.
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(u64::from(limit) + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "configuration exceeds byte limit",
+        ));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8"))
+}
+
+fn usage_error() -> Result<u8, String> {
+    eprintln!("Unsupported arguments. Try wayvex --help.");
+    Ok(2)
+}
+
 fn run(args: &[OsString]) -> Result<u8, String> {
-    let (file, target, trace, diagnostics) = match args {
+    let (file, target, trace, diagnostics, limit) = match args {
         [] => {
             println!("{HELP}");
             return Ok(0);
@@ -26,26 +76,26 @@ fn run(args: &[OsString]) -> Result<u8, String> {
             println!("{HELP}");
             return Ok(0);
         }
-        [cmd, file, flags @ ..]
-            if cmd == "validate" && (flags.is_empty() || flags == ["--diagnostics"]) =>
-        {
-            (file, None, false, !flags.is_empty())
+        [cmd, file, flags @ ..] if cmd == "validate" => {
+            let Some((diagnostics, limit)) = options(flags, "--diagnostics") else {
+                return usage_error();
+            };
+            (file, None, false, diagnostics, limit)
         }
-        [cmd, file, kind, value, flags @ ..]
-            if cmd == "explain" && (flags.is_empty() || flags == ["--trace"]) =>
-        {
+        [cmd, file, kind, value, flags @ ..] if cmd == "explain" => {
+            let Some((trace, limit)) = options(flags, "--trace") else {
+                return usage_error();
+            };
             let target = Target::parse(
                 kind.to_str().unwrap_or_default(),
                 value.to_str().unwrap_or_default(),
             )?;
-            (file, Some(target), !flags.is_empty(), false)
+            (file, Some(target), trace, false, limit)
         }
-        _ => {
-            eprintln!("Unsupported arguments. Try wayvex --help.");
-            return Ok(2);
-        }
+        _ => return usage_error(),
     };
-    let input = fs::read_to_string(file).map_err(|e| format!("cannot read configuration: {e}"))?;
+    let input =
+        read_config(file.as_ref(), limit).map_err(|e| format!("cannot read configuration: {e}"))?;
     // Legacy validation errors can contain raw reference tokens.
     let config_error = |error: String| {
         if trace || diagnostics {
@@ -120,7 +170,7 @@ fn print_trace<'a>(
 }
 
 fn main() -> ExitCode {
-    let args: Vec<_> = env::args_os().skip(1).take(6).collect();
+    let args: Vec<_> = env::args_os().skip(1).take(8).collect();
     match run(&args) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {

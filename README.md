@@ -66,6 +66,21 @@ Usage and input errors go to stderr. Try `host down.example` with the
 same fixture for exit 4 or validate [cycle.wvx](tests/fixtures/cycle.wvx)
 for exit 3.
 
+### Limit snapshot input for one command
+
+Append `--max-config-bytes N` once at the end of `validate` or `explain`,
+after any `--diagnostics` or `--trace` option. For example, to check a
+snapshot against a 256 KiB input budget, run
+`wayvex validate FILE --diagnostics --max-config-bytes 262144`.
+
+Use ASCII decimal digits from 1 through 67108864 (64 MiB). Invalid options
+exit 2. Without this option there is no CLI size limit. All file bytes count,
+including whitespace. The reader checks at most one byte beyond N and
+rejects larger inputs before decoding or parsing with exit 3 and
+`cannot read configuration: configuration exceeds byte limit` on stderr.
+The limit applies to input bytes only. Parsing and evaluation use additional
+memory.
+
 ### Locate a malformed header
 
 Run `wayvex validate FILE --diagnostics` to identify a bad header field.
