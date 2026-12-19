@@ -17,7 +17,7 @@ Usage: wayvex [--help]
 Exit codes: 0 success, 2 usage, 3 invalid or unreadable input, 4 unavailable";
 
 fn run(args: &[OsString]) -> Result<u8, String> {
-    let (file, target, trace) = match args {
+    let (file, target, trace, diagnostics) = match args {
         [] => {
             println!("{HELP}");
             return Ok(0);
@@ -26,7 +26,11 @@ fn run(args: &[OsString]) -> Result<u8, String> {
             println!("{HELP}");
             return Ok(0);
         }
-        [cmd, file] if cmd == "validate" => (file, None, false),
+        [cmd, file, flags @ ..]
+            if cmd == "validate" && (flags.is_empty() || flags == ["--diagnostics"]) =>
+        {
+            (file, None, false, !flags.is_empty())
+        }
         [cmd, file, kind, value, flags @ ..]
             if cmd == "explain" && (flags.is_empty() || flags == ["--trace"]) =>
         {
@@ -34,7 +38,7 @@ fn run(args: &[OsString]) -> Result<u8, String> {
                 kind.to_str().unwrap_or_default(),
                 value.to_str().unwrap_or_default(),
             )?;
-            (file, Some(target), !flags.is_empty())
+            (file, Some(target), !flags.is_empty(), false)
         }
         _ => {
             eprintln!("Unsupported arguments. Try wayvex --help.");
@@ -44,13 +48,17 @@ fn run(args: &[OsString]) -> Result<u8, String> {
     let input = fs::read_to_string(file).map_err(|e| format!("cannot read configuration: {e}"))?;
     // Legacy validation errors can contain raw reference tokens.
     let config_error = |error: String| {
-        if trace {
+        if trace || diagnostics {
             "invalid configuration".to_owned()
         } else {
             error
         }
     };
-    let config = config::parse(&input).map_err(config_error)?;
+    let config = if diagnostics {
+        config::parse_with_diagnostics(&input)?
+    } else {
+        config::parse(&input).map_err(config_error)?
+    };
     let policy = Policy::compile(&config.graph).map_err(config_error)?;
     let snapshot = policy
         .runtime()
