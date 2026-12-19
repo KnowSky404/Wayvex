@@ -36,18 +36,35 @@ baseline, including changes across earlier previews.
 
 Use Python 3.11+ (standard library), Git with SHA-256 support and a complete
 checkout with current tags. No installation, credentials or network calls
-are needed by the checker. Run from the repository root.
+are needed by the checker. Before merge, run from the root of the
+[verified candidate](../README.md#assign-and-integrate) in Codex Cloud.
+Confirm the complete tag inventory against upstream. Verify that
+`origin/main` still resolves to the recorded live target SHA and first
+parent of the candidate. Supply `LIVE_BASE` and `PR_HEAD` from independently
+verified current upstream refs as full lowercase SHA-256 IDs. Run this
+block in a fresh shell on the clean provisional merge. Stop on any error.
 
 ```sh
+set -eu
+BASE_SHA=$(git rev-parse --verify refs/remotes/origin/main)
+test "$BASE_SHA" = "${LIVE_BASE:?}"
+parents=$(git show -s --format=%P HEAD)
+test "$parents" = "$BASE_SHA ${PR_HEAD:?}"
+expected=$(git merge-tree --write-tree "$BASE_SHA" "$PR_HEAD")
+actual=$(git rev-parse HEAD^{tree})
+test "$actual" = "$expected"
+changes=$(git status --porcelain)
+test -z "$changes"
 python3 -B scripts/test_check_release.py
 python3 -B scripts/check_release.py
-python3 -B scripts/check_release.py --base "$(git rev-parse origin/main)"
+python3 -B scripts/check_release.py --base "$BASE_SHA"
 ```
 
 The source check validates strict SemVer 2.0.0, manifest and lock identity,
 and history. Ordinary development can carry the exact latest tagged version.
-CI runs the tests and the base check inside **Rust checks** after verifying
-the event commit. It uses the PR base or previous main SHA. A changed source
+Use the live target as the comparison base even when the branch forked
+from an older revision. On main pushes, **Rust checks** verifies
+the event commit and compares against the previous main SHA. A changed source
 version triggers candidate checks with the proposed tag derived from it.
 A changed version must outrank the base even before the first tag. A
 missing base or shallow history fails the check.
@@ -85,9 +102,9 @@ python3 -B scripts/check_release.py --tag v0.1.0
 ## Acceptance and recovery
 
 PRE means isolated candidate acceptance. A SemVer suffix such as `-rc.1`
-describes version precedence and cannot establish acceptance. After current
-CI, independent and security reviews as required by [AGENTS.md](../AGENTS.md),
-verify a clean integrated candidate using the frozen build, tests and
+describes version precedence and cannot establish acceptance. After the
+[required premerge checks and reviews](../AGENTS.md) and applicable
+main push CI, verify a clean integrated candidate using the frozen build, tests and
 synthetic CLI smoke checks. Record SHA, tree, toolchain, lockfile, target,
 inputs, artifact digest when present and actual outcomes. Repeat affected
 checks if base, code, dependencies, configuration or build inputs change.

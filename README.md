@@ -133,7 +133,9 @@ probes or provider integrations.
 
 The CLI version comes from `Cargo.toml`. Use Python 3.11+ and a complete
 Git checkout with current tags for the [read-only release checks](docs/releases.md).
-These checks run in CI alongside the frozen Rust suite. They never publish.
+Run these checks with the frozen Rust suite before merge in Codex Cloud.
+On main pushes, GitHub Actions runs the Rust suite and version checks.
+These checks never publish.
 
 ## Contributing
 
@@ -198,8 +200,19 @@ patch or SHA, scope, commands, results, findings and blockers.
 
 The lead reviews each diff and affected context, integrates in dependency
 order and checks the combined candidate against the current base and head.
-Verify named refs and full SHA-256 IDs. PR CI tests the head, so check the
-provisional merge and its parents separately. Rerun affected checks after
-changes. Record each ID as pass, fail or pending with evidence, tested
+Before merge, fetch the named main and PR head refs with full history and
+all tags. Match their full SHA-256 IDs to the live target and PR. In an
+isolated clean Codex Cloud checkout, verify the provisional merge has
+exactly those parents in base/head order and its tree matches the clean
+merge of those commits. Stop on conflicts or stale refs.
+
+Run every [pinned Rust check](#build-and-verify) and the [release preflight](docs/releases.md#read-only-preflight)
+on that tree locally. Record base, head, candidate SHA, tree and results.
+Require independent local review of the candidate and passing remote code
+and security reviews covering this exact change against this base. Check
+these identities again before merge. If inputs change, rebuild, retest
+and refresh review evidence. No PR Actions run is expected or required.
+Block integration on unresolved failures, missing required evidence or
+unsatisfied external gates. Record each ID as pass, fail or pending with evidence, tested
 revision, reviewer and scope. Include remaining gates and Owner actions
 in the handoff. A second pass by the author cannot satisfy independent review.

@@ -1,5 +1,6 @@
-"""Offline fixtures only. No repository refs are created or changed."""
+"""Offline fixtures only. Only disposable repositories receive test refs."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -139,6 +140,86 @@ class PreflightTests(unittest.TestCase):
         self.git.side_effect = [self.repo[0], "true\n"]
         with self.assertRaisesRegex(ValueError, "full checkout"):
             release.check(self.root, self.tag)
+
+
+class GitPreflightTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        # The repository is disposable. Ignore the caller's Git overrides and
+        # prevent fixture refs or configuration from touching any user checkout.
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_AUTHOR_NAME="Wayvex fixture",
+            GIT_AUTHOR_EMAIL="wayvex@example.invalid",
+            GIT_COMMITTER_NAME="Wayvex fixture",
+            GIT_COMMITTER_EMAIL="wayvex@example.invalid",
+        )
+        self.enterContext(patch.dict(os.environ, env, clear=True))
+        self.git("init", "--quiet", "--object-format=sha256", "--template=")
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        self.checker = scripts / "check_release.py"
+        self.checker.write_bytes(Path(release.__file__).read_bytes())
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", *args], cwd=self.root, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    def commit_version(self, version):
+        (self.root / "Cargo.toml").write_text(
+            f'[package]\nname = "wayvex"\nversion = "{version}"\npublish = false\n',
+            encoding="utf-8",
+        )
+        (self.root / "Cargo.lock").write_text(
+            f'version = 4\n[[package]]\nname = "wayvex"\nversion = "{version}"\n',
+            encoding="utf-8",
+        )
+        self.git("add", "Cargo.toml", "Cargo.lock")
+        self.git("commit", "--quiet", "-m", f"fixture version {version}")
+        return self.git("rev-parse", "HEAD")
+
+    def check_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, "-B", str(self.checker), *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_real_base_and_history_require_strictly_new_precedence(self):
+        base = self.commit_version("0.2.0-alpha.2")
+        self.assertRegex(base, r"^[0-9a-f]{64}$")
+        self.git("tag", "-a", "v0.2.0-alpha.2", "-m", "synthetic historical tag")
+        for version, mode in (("0.2.0-alpha.2", "source"), ("0.2.0-alpha.10", "candidate")):
+            with self.subTest(version=version):
+                if mode == "candidate":
+                    self.commit_version(version)
+                result = self.check_cli("--base", base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f"wayvex {version} {mode} checks passed\n")
+                self.assertEqual(result.stderr, "")
+
+        # A higher historical tag must block the candidate even when the
+        # candidate is newer than the base commit.
+        self.git("tag", "v0.2.0-alpha.11", base)
+        result = self.check_cli("--base", base)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("exceed all previous Wayvex releases", result.stderr)
+
+    def test_real_untagged_base_rejects_metadata_only_change(self):
+        base = self.commit_version("0.2.0-alpha.2+one")
+        self.commit_version("0.2.0-alpha.2+two")
+        result = self.check_cli("--base", base)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("changed version must exceed the base version", result.stderr)
 
 
 class ArgumentTests(unittest.TestCase):
