@@ -63,6 +63,7 @@ fn command_help_shows_only_applicable_options_in_order() {
         assert!(help.starts_with(&format!("Usage: wayvex {usage}\n")));
         assert!(help.contains("1 through 67108864 bytes"));
         assert!(!help.contains(excluded));
+        assert_eq!(help.contains("--summary"), topic == "validate");
         if topic == "explain" {
             assert!(help.contains("explain FILE ip ADDRESS [--trace] [--max-config-bytes N]"));
         }

@@ -27,19 +27,36 @@ const LIMIT_HELP: &str = "  --max-config-bytes N  Set the input cap (1 through 6
                         Place last. Omit for no input size limit.";
 
 const VALIDATE_HELP: &str = "Usage: wayvex validate FILE [--diagnostics] [--max-config-bytes N]
+       wayvex validate FILE --summary [--max-config-bytes N]
 
-  --diagnostics         Show the line and field for a malformed header.";
+  --diagnostics         Show the line and field for a malformed header.
+  --summary             Show rule and group counts after validation.
+                        Use in place of --diagnostics.";
 
 const EXPLAIN_HELP: &str = "Usage: wayvex explain FILE host NAME [--trace] [--max-config-bytes N]
        wayvex explain FILE ip ADDRESS [--trace] [--max-config-bytes N]
 
   --trace               Show the rule and choices after the decision.";
 
-fn options(flags: &[OsString], mode: &str) -> Option<(bool, Option<u32>)> {
-    let enabled = flags.first().is_some_and(|flag| flag == mode);
-    let rest = if enabled { &flags[1..] } else { flags };
+#[derive(PartialEq)]
+enum Mode {
+    Plain,
+    Diagnostics,
+    Summary,
+    Trace,
+}
+
+fn options(flags: &[OsString], command: &std::ffi::OsStr) -> Option<(Mode, Option<u32>)> {
+    let (mode, rest) = match flags {
+        [flag, rest @ ..] if command == "validate" && flag == "--diagnostics" => {
+            (Mode::Diagnostics, rest)
+        }
+        [flag, rest @ ..] if command == "validate" && flag == "--summary" => (Mode::Summary, rest),
+        [flag, rest @ ..] if command == "explain" && flag == "--trace" => (Mode::Trace, rest),
+        _ => (Mode::Plain, flags),
+    };
     match rest {
-        [] => Some((enabled, None)),
+        [] => Some((mode, None)),
         [flag, value] if flag == "--max-config-bytes" => {
             let digits = value.to_str()?;
             if !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -48,7 +65,7 @@ fn options(flags: &[OsString], mode: &str) -> Option<(bool, Option<u32>)> {
             let limit = digits.parse::<u32>().ok()?;
             (1..=64 * 1024 * 1024)
                 .contains(&limit)
-                .then_some((enabled, Some(limit)))
+                .then_some((mode, Some(limit)))
         }
         _ => None,
     }
@@ -79,7 +96,7 @@ fn usage_error() -> Result<u8, String> {
 }
 
 fn run(args: &[OsString]) -> Result<u8, String> {
-    let (file, target, trace, diagnostics, limit) = match args {
+    let (file, target, mode, limit) = match args {
         [] => {
             println!("{HELP}");
             return Ok(0);
@@ -98,20 +115,20 @@ fn run(args: &[OsString]) -> Result<u8, String> {
             return Ok(0);
         }
         [cmd, file, flags @ ..] if cmd == "validate" => {
-            let Some((diagnostics, limit)) = options(flags, "--diagnostics") else {
+            let Some((mode, limit)) = options(flags, cmd) else {
                 return usage_error();
             };
-            (file, None, false, diagnostics, limit)
+            (file, None, mode, limit)
         }
         [cmd, file, kind, value, flags @ ..] if cmd == "explain" => {
-            let Some((trace, limit)) = options(flags, "--trace") else {
+            let Some((mode, limit)) = options(flags, cmd) else {
                 return usage_error();
             };
             let target = Target::parse(
                 kind.to_str().unwrap_or_default(),
                 value.to_str().unwrap_or_default(),
             )?;
-            (file, Some(target), trace, false, limit)
+            (file, Some(target), mode, limit)
         }
         _ => return usage_error(),
     };
@@ -119,13 +136,13 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         read_config(file.as_ref(), limit).map_err(|e| format!("cannot read configuration: {e}"))?;
     // Legacy validation errors can contain raw reference tokens.
     let config_error = |error: String| {
-        if trace || diagnostics {
+        if mode != Mode::Plain {
             "invalid configuration".to_owned()
         } else {
             error
         }
     };
-    let config = if diagnostics {
+    let config = if mode == Mode::Diagnostics {
         config::parse_with_diagnostics(&input)?
     } else {
         config::parse(&input).map_err(config_error)?
@@ -136,7 +153,15 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         .capture(config.health, || config.now)
         .map_err(config_error)?;
     let Some(target) = target else {
-        println!("valid");
+        if mode == Mode::Summary {
+            println!(
+                "rules={} groups={}",
+                config.graph.rules.len(),
+                config.graph.groups.len()
+            );
+        } else {
+            println!("valid");
+        }
         return Ok(0);
     };
     let decision = snapshot.explain(&target);
@@ -156,7 +181,7 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         "rule={rule} group={} candidate={} action={action} reason={source}/{}",
         decision.group, decision.candidate, decision.reason
     );
-    if trace {
+    if mode == Mode::Trace {
         print_trace(rule, source, decision.trace());
     }
     Ok(code)
