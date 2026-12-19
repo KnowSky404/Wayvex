@@ -23,9 +23,22 @@ fn help_is_consistent() {
 }
 
 #[test]
+fn version_reports_only_the_build_version() {
+    let output = run(&["--version"]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        output.stdout,
+        concat!(env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
+}
+
+#[test]
 fn rejects_unknown_and_extra_arguments_without_echoing_input() {
     for args in [
         vec!["invalid"],
+        vec!["--version", "extra"],
+        vec!["validate", "file", "--version"],
         vec!["--help", "invalid"],
         vec!["help"],
         vec!["help", "private"],
