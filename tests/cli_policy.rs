@@ -159,3 +159,77 @@ fn trace_rejects_invalid_invocations_without_echoing_input() {
         "invalid configuration",
     );
 }
+
+#[test]
+fn header_diagnostics_locate_fields_without_disclosing_values() {
+    use std::{fs, io::Write};
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("header-{}.wvx", std::process::id()));
+    let file = path.to_str().unwrap();
+    let shape = "expected wayvex 1 NOW MAX_AGE";
+    let seconds = "expected unsigned seconds";
+    let write = |input: &str| {
+        fs::File::create_new(&path)
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+    };
+    for (header, line, field, legacy) in [
+        ("", 1, "HEADER", "missing header"),
+        ("private\x1b[31m 1 100 10", 3, "MAGIC", shape),
+        ("wayvex", 3, "VERSION", shape),
+        ("wayvex private 100 10", 3, "VERSION", shape),
+        ("wayvex 1", 3, "NOW", shape),
+        ("wayvex 1 100", 3, "MAX_AGE", shape),
+        ("wayvex 1 100 10 private", 3, "EXTRA", shape),
+        ("wayvex 1 private -1", 3, "NOW", seconds),
+        ("wayvex 1 100 18446744073709551616", 3, "MAX_AGE", seconds),
+        ("wayvex 1 100 private\x1b[31m", 3, "MAX_AGE", seconds),
+    ] {
+        write(&format!("\r\n \t\r\n{header}\r\n"));
+        check(&["validate", file], 3, legacy);
+        check(
+            &["validate", file, "--diagnostics"],
+            3,
+            &format!("line {line}: field {field}: {legacy}"),
+        );
+        check(
+            &["explain", file, "host", "x", "--trace"],
+            3,
+            "invalid configuration",
+        );
+        fs::remove_file(&path).unwrap();
+    }
+
+    // A valid header must not expose a later duplicate ID or invalid reference.
+    for body in [
+        "candidate private direct\ncandidate private reject",
+        "default private",
+    ] {
+        write(&format!("wayvex 1 100 10\n{body}"));
+        check(
+            &["validate", file, "--diagnostics"],
+            3,
+            "invalid configuration",
+        );
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
+fn diagnostics_still_validate_the_graph_and_reject_unsupported_options() {
+    check(&["validate", POLICY, "--diagnostics"], 0, "valid");
+    check(
+        &["validate", "tests/fixtures/cycle.wvx", "--diagnostics"],
+        3,
+        "invalid configuration",
+    );
+    for args in [
+        vec!["validate", POLICY, "--diagnostics", "--diagnostics"],
+        vec!["validate", POLICY, "--trace"],
+        vec!["explain", POLICY, "host", "x", "--diagnostics"],
+    ] {
+        check(&args, 2, "Unsupported arguments. Try wayvex --help.");
+    }
+}

@@ -66,10 +66,21 @@ Usage and input errors go to stderr. Try `host down.example` with the
 same fixture for exit 4 or validate [cycle.wvx](tests/fixtures/cycle.wvx)
 for exit 3.
 
+### Locate a malformed header
+
+Run `wayvex validate FILE --diagnostics` to identify a bad header field.
+For example, a malformed maximum age on the third physical line prints
+`line 3: field MAX_AGE: expected unsigned seconds` on stderr and exits 3.
+Blank lines count toward the line number. An empty or blank file reports
+`HEADER` on line 1. The checker verifies the keyword (`MAGIC`), `VERSION`
+and field count before parsing `NOW` and `MAX_AGE`. Extra fields report
+`EXTRA`. Diagnostics never repeat input values. Later configuration errors
+report `invalid configuration`. Valid files still print `valid` and exit 0.
+
 ## Snapshot version 1
 
 Use UTF-8 text with one declaration per line and ASCII whitespace between
-fields. Blank lines are ignored. The first line supplies the version, an
+fields. Blank lines are ignored. The first nonblank line supplies the version, an
 explicit evaluation time and a maximum sample age, both in unsigned seconds.
 For example, this complete snapshot uses time 100 and maximum age 10.
 

@@ -71,29 +71,70 @@ pub struct Graph {
     pub default: String,
 }
 
-fn seconds(s: &str) -> Result<u64, String> {
-    s.parse().map_err(|_| "expected unsigned seconds".into())
+fn seconds(s: &str) -> Result<u64, &'static str> {
+    s.parse().map_err(|_| "expected unsigned seconds")
 }
 
 pub fn parse(input: &str) -> Result<Config, String> {
+    parse_inner(input, false)
+}
+
+pub fn parse_with_diagnostics(input: &str) -> Result<Config, String> {
+    parse_inner(input, true)
+}
+
+fn parse_inner(input: &str, diagnostics: bool) -> Result<Config, String> {
     let mut lines = input.lines().enumerate().filter_map(|(i, line)| {
         let fields: Vec<_> = line.split_ascii_whitespace().collect();
         (!fields.is_empty()).then_some((i + 1, fields))
     });
-    let Some((_, header)) = lines.next() else {
-        return Err("missing header".into());
+    let (line, header) = lines.next().unwrap_or((1, Vec::new()));
+    let error = |field: &'static str, reason: &'static str| {
+        if diagnostics {
+            format!("line {line}: field {field}: {reason}")
+        } else {
+            reason.to_owned()
+        }
     };
-    let ["wayvex", "1", now, age] = header.as_slice() else {
-        return Err("expected wayvex 1 NOW MAX_AGE".into());
+    let (now, max_age) = match header.as_slice() {
+        [] => return Err(error("HEADER", "missing header")),
+        ["wayvex", "1", now, age] => (
+            seconds(now).map_err(|e| error("NOW", e))?,
+            seconds(age).map_err(|e| error("MAX_AGE", e))?,
+        ),
+        fields => {
+            let field = match fields {
+                ["wayvex", "1"] => "NOW",
+                ["wayvex", "1", _] => "MAX_AGE",
+                ["wayvex", "1", ..] => "EXTRA",
+                ["wayvex", ..] => "VERSION",
+                _ => "MAGIC",
+            };
+            return Err(error(field, "expected wayvex 1 NOW MAX_AGE"));
+        }
     };
+
+    let result = parse_body(now, max_age, lines);
+    if diagnostics {
+        result.map_err(|_| "invalid configuration".into())
+    } else {
+        result
+    }
+}
+
+fn parse_body<'a>(
+    now: u64,
+    max_age: u64,
+    lines: impl Iterator<Item = (usize, Vec<&'a str>)>,
+) -> Result<Config, String> {
     let mut config = Config {
-        now: seconds(now)?,
+        now,
         health: Health {
             revision: 1,
             samples: BTreeMap::new(),
         },
         graph: Graph {
-            max_age: seconds(age)?,
+            max_age,
             candidates: BTreeMap::new(),
             groups: BTreeMap::new(),
             rules: Vec::new(),
