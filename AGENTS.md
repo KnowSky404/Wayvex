@@ -41,9 +41,12 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   Use strict SemVer from Cargo.toml, review compatibility manually and preserve
   published history. Get separate approval for tagging and signing.
 - Review staged changes and affected context before atomic Conventional Commits.
-  Record results, findings, fixes, commits and blockers. Require CI on the
-  current integration candidate and remote review for R1–R3 and any
-  runtime or policy change.
+  Record results, findings, fixes, commits and blockers. Before every merge,
+  run the pinned Rust checks above and the full [release preflight](docs/releases.md#read-only-preflight)
+  locally in Codex Cloud on the [verified integration candidate](README.md#assign-and-integrate).
+  Require independent local review and passing remote code and security
+  reviews for that exact base and head. PR Actions runs are neither automatic
+  nor required. Never waive failures, missing evidence or enforced checks.
 - R0 docs need relevant checks. R1 small changes need scoped tests.
   R2 features need the affected suite, CLI acceptance and rollback notes.
   Review security implications at every level. R3 trust or critical CI changes
