@@ -60,7 +60,7 @@ without repeating invalid references.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Help, valid snapshot or a decision including intentional rejection |
+| 0 | Help, version, valid snapshot or a decision including intentional rejection |
 | 2 | Unsupported command or wrong argument count |
 | 3 | Unreadable file, invalid snapshot or invalid target |
 | 4 | Matched group has no available candidate |
@@ -164,8 +164,14 @@ probes or provider integrations.
 
 ## Release checks
 
-The CLI version comes from `Cargo.toml`. Use Python 3.11+ and a complete
-Git checkout with current tags for the [read-only release checks](docs/releases.md).
+Run `wayvex --version` to read the package version compiled into the binary.
+It prints only the exact Cargo version and a newline on stdout, with exit 0
+and empty stderr. For a trusted local build, pass this value to the release
+checker with `--artifact-version` alongside the proposed `--tag`. The version
+alone does not establish provenance or release status.
+
+Use Python 3.11+ and a complete Git checkout with current tags for the
+[read-only release checks](docs/releases.md).
 Run these checks with the frozen Rust suite before merge in Codex Cloud.
 On main pushes, GitHub Actions runs the Rust suite and version checks.
 These checks never publish.

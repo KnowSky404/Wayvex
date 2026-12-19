@@ -105,6 +105,10 @@ fn run(args: &[OsString]) -> Result<u8, String> {
             println!("{HELP}");
             return Ok(0);
         }
+        [flag] if flag == "--version" => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            return Ok(0);
+        }
         [cmd, topic] if cmd == "help" => {
             let help = match topic.to_str() {
                 Some("validate") => VALIDATE_HELP,
