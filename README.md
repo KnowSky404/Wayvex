@@ -71,10 +71,23 @@ Usage and input errors go to stderr. Try `host down.example` with the
 same fixture for exit 4 or validate [cycle.wvx](tests/fixtures/cycle.wvx)
 for exit 3.
 
+### Check a snapshot export
+
+Run `wayvex validate tests/fixtures/policy.wvx --summary` to compare a
+validated export with the expected number of declarations. The example
+prints `rules=8 groups=7`. Counts include rules hidden by earlier matches
+and unused groups. The default declaration is separate. Equal counts do
+not guarantee equal decisions.
+
+Use `--summary` in place of `--diagnostics`. Only a fully valid snapshot
+produces counts. Invalid configurations exit 3 with `invalid configuration`
+on stderr and no identifiers or partial counts. Plain validation still
+prints `valid` on success.
+
 ### Limit snapshot input for one command
 
 Append `--max-config-bytes N` once at the end of `validate` or `explain`,
-after any `--diagnostics` or `--trace` option. For example, to check a
+after any `--diagnostics`, `--summary` or `--trace` option. For example, to check a
 snapshot against a 256 KiB input budget, run
 `wayvex validate FILE --diagnostics --max-config-bytes 262144`.
 

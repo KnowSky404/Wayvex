@@ -303,3 +303,79 @@ fn invalid_byte_limits_are_usage_errors() {
         check(&args, 2, usage);
     }
 }
+
+#[test]
+fn summary_counts_declarations_only_after_full_validation() {
+    use std::io::Write;
+
+    check(
+        &[
+            "validate",
+            POLICY,
+            "--summary",
+            "--max-config-bytes",
+            "1024",
+        ],
+        0,
+        "rules=8 groups=7",
+    );
+    check(
+        &["validate", "tests/fixtures/cycle.wvx", "--summary"],
+        3,
+        "invalid configuration",
+    );
+    check(
+        &["validate", POLICY, "--summary", "--max-config-bytes", "1"],
+        3,
+        "cannot read configuration: configuration exceeds byte limit",
+    );
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("summary-{}.wvx", std::process::id()));
+    for (body, code, message) in [
+        (
+            "candidate local direct\ngroup safe local\ngroup unused local\ndefault safe",
+            0,
+            "rules=0 groups=2",
+        ),
+        (
+            "candidate private direct\ncandidate private reject",
+            3,
+            "invalid configuration",
+        ),
+        (
+            "candidate private route\ngroup pool private\ndefault pool",
+            3,
+            "invalid configuration",
+        ),
+    ] {
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        writeln!(file, "wayvex 1 100 10\n{body}").unwrap();
+        drop(file);
+        check(
+            &["validate", path.to_str().unwrap(), "--summary"],
+            code,
+            message,
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
+fn summary_is_a_validate_only_mode() {
+    for args in [
+        vec!["validate", POLICY, "--summary", "--summary"],
+        vec!["validate", POLICY, "--summary", "--diagnostics"],
+        vec!["validate", POLICY, "--diagnostics", "--summary"],
+        vec![
+            "validate",
+            POLICY,
+            "--max-config-bytes",
+            "1024",
+            "--summary",
+        ],
+        vec!["explain", POLICY, "host", "office.example", "--summary"],
+    ] {
+        check(&args, 2, "Unsupported arguments. Try wayvex --help.");
+    }
+}
