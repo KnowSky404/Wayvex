@@ -79,7 +79,12 @@ def release_tags(root):
 def base_version(root, base):
     if not re.fullmatch(r"[0-9a-f]{64}", base):
         raise ValueError("expected a complete SHA-256 base commit")
-    return manifest_version(tomllib.loads(git(root, "show", base + ":Cargo.toml")))
+    # A tree or annotated tag can also resolve :Cargo.toml. Check the
+    # original object itself and read its manifest without local replacements.
+    if git(root, "--no-replace-objects", "cat-file", "-t", base) != "commit\n":
+        raise ValueError("base object must be a commit")
+    manifest = git(root, "--no-replace-objects", "cat-file", "blob", base + ":Cargo.toml")
+    return manifest_version(tomllib.loads(manifest))
 
 
 def check_history(version, tags, *, candidate):

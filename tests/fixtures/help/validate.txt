@@ -1,0 +1,8 @@
+Usage: wayvex validate FILE [--diagnostics] [--max-config-bytes N]
+       wayvex validate FILE --summary [--max-config-bytes N]
+
+  --diagnostics         Show the line and field for a malformed header.
+  --summary             Show rule and group counts after validation.
+                        Use in place of --diagnostics.
+  --max-config-bytes N  Set the input cap (1 through 67108864 bytes).
+                        Place last. Omit for no input size limit.

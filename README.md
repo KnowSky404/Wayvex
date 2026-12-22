@@ -28,6 +28,12 @@ cargo build --workspace --frozen
 cargo run --frozen -- --help
 ```
 
+To check only the offline executable contract during development, run
+`cargo test --frozen --test cli --test cli_policy --test cli_trace`.
+These tests invoke the built binary and check stdout, stderr and exit codes.
+Review [help output changes](tests/fixtures/help/) as public interface
+changes before updating the fixtures. Run the full checks before merge.
+
 ## Try an offline decision
 
 Run `wayvex help validate` or `wayvex help explain` to see the available

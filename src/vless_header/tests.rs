@@ -118,3 +118,56 @@ fn maximum_domain_header_and_input_are_distinct_caps() {
     input.push(0);
     assert_eq!(decode(&input).err(), Some(Error::InputTooLarge));
 }
+
+#[test]
+fn every_unsupported_control_octet_is_rejected_at_its_field() {
+    for (offset, admitted, field) in [
+        (0, &[0][..], Field::Version),
+        (17, &[0], Field::AddonsLength),
+        (18, &[1], Field::Operation),
+        (21, &[1, 2, 3], Field::AddressTag),
+    ] {
+        let mut wire = IPV4.to_vec();
+        for value in u8::MIN..=u8::MAX {
+            if !admitted.contains(&value) {
+                wire[offset] = value;
+                assert!(matches!(decode(&wire), Err(Error::Unsupported(f)) if f == field));
+            }
+        }
+    }
+}
+
+#[test]
+fn all_domain_lengths_have_exact_boundaries() {
+    for length in 1..=253_u8 {
+        // Use short labels and keep the final byte inside a label.
+        let mut wire = DOMAIN[..22].to_vec();
+        wire.push(length);
+        for index in 0..length {
+            let separator = index % 32 == 31 && index + 1 < length;
+            wire.push(if separator { b'.' } else { b'X' });
+        }
+        assert_eq!(
+            decode(&wire[..wire.len() - 1]).err(),
+            Some(Error::Truncated(Field::Address))
+        );
+        let end = wire.len();
+        wire.extend_from_slice(b"\x00\xff");
+        let (header, consumed) = decode(&wire).unwrap();
+        assert_eq!(consumed, 23 + usize::from(length));
+        assert_eq!(encode(&header), wire[..end]);
+    }
+}
+
+#[test]
+fn nonzero_ports_preserve_both_network_order_octets() {
+    for port in [1_u16, 255, 256, 257, 32768, u16::MAX] {
+        let mut wire = IPV4.to_vec();
+        wire[19] = (port >> 8) as u8;
+        wire[20] = port as u8;
+        let (header, consumed) = decode(&wire).unwrap();
+        assert_eq!(header.port.get(), port);
+        assert_eq!(consumed, 26);
+        assert_eq!(encode(&header), wire);
+    }
+}
