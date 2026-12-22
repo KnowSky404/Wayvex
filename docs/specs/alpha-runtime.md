@@ -53,3 +53,5 @@ X means direct effect, 0 means no direct effect. DP3 consumes validated paramete
 - A04: independent protocol/security review; record dependency lock, tested SHA and platform, alpha support limits and migration/rollback. Keep frozen tests, current-head required CI and remote review. A publishable artifact must have matching version metadata and SHA-256 provenance. A possible first candidate is `0.2.0-alpha.1`, not `0.1.0-alpha.1` (which sorts below current source `0.1.0` and fails the local base gate); check remote tags and version precedence first. No tag, signing, publication or deployment during this draft.
 
 C3/R3 program: lead owns this contract, maintain separate write scopes for offline config, transport, relay and read-only acceptance. Parallelize test design and provider/license diligence after contract approval; serialize integration and use the current combined SHA for all release gates.
+
+See the [fixture contract and provider screening](outbound-fixture.md) for the proposed A01 inputs, rejection checks and outstanding A02 evidence.
