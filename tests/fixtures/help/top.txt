@@ -1,0 +1,8 @@
+Wayvex — offline policy evaluation
+
+Usage: wayvex [--help]
+       wayvex validate FILE
+       wayvex explain FILE host NAME [--trace]
+       wayvex explain FILE ip ADDRESS [--trace]
+
+Exit codes: 0 success, 2 usage, 3 invalid or unreadable input, 4 unavailable

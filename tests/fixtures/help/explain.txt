@@ -1,0 +1,6 @@
+Usage: wayvex explain FILE host NAME [--trace] [--max-config-bytes N]
+       wayvex explain FILE ip ADDRESS [--trace] [--max-config-bytes N]
+
+  --trace               Show the rule and choices after the decision.
+  --max-config-bytes N  Set the input cap (1 through 67108864 bytes).
+                        Place last. Omit for no input size limit.

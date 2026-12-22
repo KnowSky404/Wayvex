@@ -12,7 +12,7 @@ fn help_is_consistent() {
     let default = run(&[]);
     assert!(default.status.success());
     assert!(default.stderr.is_empty());
-    assert!(String::from_utf8_lossy(&default.stdout).contains("Usage: wayvex [--help]"));
+    assert_eq!(default.stdout, include_bytes!("fixtures/help/top.txt"));
 
     for flag in ["-h", "--help"] {
         let output = run(&[flag]);
@@ -56,48 +56,52 @@ fn rejects_unknown_and_extra_arguments_without_echoing_input() {
 }
 
 #[test]
-fn command_help_shows_only_applicable_options_in_order() {
-    for (topic, usage, excluded) in [
+fn command_help_matches_the_offline_contract() {
+    for (topic, expected) in [
         (
             "validate",
-            "validate FILE [--diagnostics] [--max-config-bytes N]",
-            "--trace",
+            &include_bytes!("fixtures/help/validate.txt")[..],
         ),
-        (
-            "explain",
-            "explain FILE host NAME [--trace] [--max-config-bytes N]",
-            "--diagnostics",
-        ),
+        ("explain", &include_bytes!("fixtures/help/explain.txt")[..]),
     ] {
         let output = run(&["help", topic]);
         assert!(output.status.success());
         assert!(output.stderr.is_empty());
-        let help = String::from_utf8(output.stdout).unwrap();
-        assert!(help.starts_with(&format!("Usage: wayvex {usage}\n")));
-        assert!(help.contains("1 through 67108864 bytes"));
-        assert!(!help.contains(excluded));
-        assert_eq!(help.contains("--summary"), topic == "validate");
-        if topic == "explain" {
-            assert!(help.contains("explain FILE ip ADDRESS [--trace] [--max-config-bytes N]"));
-        }
+        assert_eq!(output.stdout, expected);
     }
 }
 
 #[test]
-fn help_flag_in_file_position_remains_a_path() {
+fn flags_in_file_position_remain_paths() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("help-{}", std::process::id()));
+        .join(format!("paths-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
-    let file = dir.join("--help");
-    std::fs::write(&file, include_bytes!("fixtures/policy.wvx")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_wayvex"))
-        .current_dir(&dir)
-        .args(["validate", "--help"])
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
+    for name in [
+        "--help",
+        "--version",
+        "--summary",
+        "--trace",
+        "--max-config-bytes",
+    ] {
+        let file = dir.join(name);
+        std::fs::write(&file, include_bytes!("fixtures/policy.wvx")).unwrap();
+        for (args, expected) in [
+            (&["validate", name][..], "valid\n"),
+            (
+                &["explain", name, "host", "miss.example"][..],
+                "rule=- group=safe candidate=deny action=reject reason=default/explicit-reject\n",
+            ),
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_wayvex"))
+                .current_dir(&dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, expected.as_bytes());
+            assert!(output.stderr.is_empty());
+        }
+        std::fs::remove_file(file).unwrap();
+    }
     std::fs::remove_dir(dir).unwrap();
-    assert!(output.status.success());
-    assert_eq!(output.stdout, b"valid\n");
-    assert!(output.stderr.is_empty());
 }
