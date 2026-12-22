@@ -1,10 +1,10 @@
 # A02 · Can a supported client API carry the required handshake?
 
-**Keep integration blocked.** The public interfaces examined
-below leave one specific gap. We found no supported way to supply the
-required client session identifier as part of the TLS library's own
-ClientHello construction. This finding is limited to these interfaces
-and versions. No TLS library, fork or peer has been installed or approved.
+**Keep integration blocked.** The first screen of upstream rustls and
+OpenSSL found no suitable client session ID interface. A wider review
+found an in-library finalizer in a separate Rust fork. Its timing and
+maintenance risks need an explicit decision. No TLS library, fork or
+peer has been installed or approved for Wayvex.
 
 ## Why this matters
 
@@ -17,7 +17,7 @@ places the legacy session ID outside the extension list. The
 covers the initial ClientHello, including on a HelloRetryRequest path.
 The TLS implementation must commit to the same handshake bytes it sends.
 
-## Public interface checks
+## Initial public interface checks
 
 The rustls API pages below displayed **0.23.49** during review. Their
 `latest` links can move. Recheck the version before using the evidence.
@@ -37,6 +37,56 @@ The [earlier exporter and buffering assessment](outbound-fixture.md)
 also applies. Require explicit peer authentication before submitting any
 VLESS or application data. Reject post-serialization rewriting, secret
 extraction, relaxed verification and generic TLS fallback.
+
+## Additional client APIs reviewed on 2026-12-22
+
+These are TLS libraries. None would replace Wayvex's own protocol state
+machine or serve as a proxy sidecar. Costs below are engineering judgments.
+Licenses describe the named packages only. No candidate has passed A02.
+
+| Candidate | Public interface and limit | Verification and maintenance cost |
+| --- | --- | --- |
+| [shaped-rustls 0.23.4600](https://docs.rs/crate/shaped-rustls/0.23.4600) · Rust fork | [FinalizesClientHello](https://docs.rs/shaped-rustls/0.23.4600/rustls/client/trait.FinalizesClientHello.html) permits a length-preserving session ID edit inside the library before transcript inclusion or output. [ClientHelloPlan::with_finalizer](https://docs.rs/shaped-rustls/0.23.4600/rustls/client/struct.ClientHelloPlan.html#method.with_finalizer) excludes active TLS 1.3 PSK resumption. | Closest API match. High review cost for certificate behavior, retries, state isolation, failure before output and ongoing fork updates. |
+| [GnuTLS 3.8.13](https://www.gnutls.org/manual/html_node/Core-TLS-API.html) · C | `gnutls_session_set_id` accepts a supplied client ID. The documented handshake hooks and certificate callback do not establish a finalization step that keeps the transcript consistent. | High. Requires an audited Rust binding, native builds and proof of TLS 1.3 behavior. [Core library](https://gnutls.org/) LGPL-2.1-or-later, security and bug-fix release on 2026-04-29. |
+| [uTLS v1.8.2](https://pkg.go.dev/github.com/refraction-networking/utls@v1.8.2#UConn.BuildHandshakeState) · Go | Exposes client handshake state and [a session ID field](https://pkg.go.dev/github.com/refraction-networking/utls@v1.8.2#PubClientHelloMsg). Rebuilding state depends on the selected mode. Ownership across the Rust boundary and retry behavior still need review. | Highest integration cost. Requires a second runtime, a reviewed in-process boundary and Go security tracking. [BSD-3-Clause](https://github.com/refraction-networking/utls/blob/v1.8.2/LICENSE), [advisory fixed in 1.8.2](https://github.com/refraction-networking/utls/security/advisories/GHSA-rrxv-pmq9-x67r). |
+
+### Rust fork provenance and limits
+
+The [registry index](https://index.crates.io/sh/ap/shaped-rustls) listed one
+release on 2026-11-23. The [manifest](https://docs.rs/crate/shaped-rustls/0.23.4600/source/Cargo.toml)
+offers Apache-2.0, ISC or MIT. The [package metadata](https://docs.rs/crate/shaped-rustls/0.23.4600/source/.cargo_vcs_info.json)
+names revision `474a31b7cb158a681970d048734abc7d7b4d1adc`.
+The registry SHA-256 is `bca996193e4d5b1769d8518203ab6b77d3d28599b42779a38778595dc2ab33cf`.
+No archive was downloaded or independently hashed.
+
+The [published fork notes](https://docs.rs/crate/shaped-rustls/0.23.4600)
+identify rustls 0.23.46 as the base. [Upstream 0.23.49](https://github.com/rustls/rustls/releases/tag/v%2F0.23.49)
+has since shipped. The fork requires manual upstream advisory tracking
+and rebases. It also ignores an unknown TLS 1.3 certificate-entry extension
+where upstream rejects it, even with customization off, and disables the
+corresponding conformance test. Require evidence that the chosen build
+preserves strict certificate handling and passes negative tests.
+
+The finalizer receives bytes. Neither its signature nor the documented
+[construction context](https://docs.rs/shaped-rustls/0.23.4600/rustls/client/struct.ClientHelloContext.html)
+establishes access to a per-session authentication context. Require a
+supported way to bind verification to the same connection without secret
+extraction, including a defined retry or rejection policy.
+
+### Smallest decision
+
+Decide whether to **review a provider-managed finalizer for eligibility**.
+The [fork's implementation](https://docs.rs/shaped-rustls/0.23.4600/src/rustls/client/hs.rs.html#1400-1416)
+operates on an already encoded message before the provider commits it.
+The current prohibition on post-serialization rewriting remains in force.
+Any exception requires an explicit, independently reviewed scope decision.
+Never edit emitted records, extract secrets or relax peer checks.
+
+If that class of API stays excluded, require a supported construction-time
+interface. The broader [rustls customization request](https://github.com/rustls/rustls/issues/1932)
+was closed as a duplicate. It supplies no commitment to a narrower API.
+Meanwhile, a source and license review of the fork's delta and independent
+peer and response-framing evidence can proceed without running a peer.
 
 ## Engineering decision and evidence required
 
