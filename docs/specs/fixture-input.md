@@ -17,7 +17,9 @@ paths and standard input cannot supply a context. There is no ambient
 or default context.
 
 The ordinary binary continues to treat `fixture` as unsupported (exit 2).
-The harness build also rejects extra arguments before touching the context.
+In the test build the dispatcher rejects extra arguments before accessing
+the context. The harness owns invalidation on every return, including
+this usage error. It discards the unused context without resolving a slot.
 An exact invocation in that build without a valid context fails with
 `isolation_failed`. Never start a listener from a help or snapshot command.
 The fixture is a test entry point. A user-facing transport command would
@@ -139,7 +141,7 @@ endpoint roles without opening a socket.
    cleanup due before 61 seconds. Loss of isolation always cancels all work
    immediately, even during drain.
 3. Release all owned tasks, streams, peers, permits and identity leases
-   before grace expires. Invalidate the context on every return path.
+   before grace expires.
    The supervisor terminates stragglers and reports `shutdown_failed` if
    cleanup fails or misses the bound. Neither a new failure nor a second
    stop resets this budget. Ignore subsequent explicit stop requests.
@@ -198,7 +200,7 @@ can already be checked independently with `validate` and `explain`.
 | ID | Check |
 | --- | --- |
 | A01.7 | Accept the example, a bracketed IPv6 variant with a matching v1 IP rule and exactly 65,536 valid bytes. Reject the next byte, short input, repeated or unknown fields, omitted or nonempty flow, invalid UTF-8, invalid ports and endpoint aliases. Check A01.1 counters. |
-| A01.8 | With a counter-based fake context test wrong roles, reuse, missing identity and lost ownership. A denied route must never call the resolver or connector. Setup failure must release all earlier resources. |
+| A01.8 | With a counter-based fake context test wrong roles, reuse, missing identity and lost ownership. On extra arguments verify one harness invalidation and zero dispatcher accesses. A denied route must never call the resolver or connector. Setup failure must release all earlier resources. |
 | A01.9 | With an injected clock test immediately before and at each deadline, blocked writes, one-sided EOF, cancellation during each wait, the 33rd admission and subsequent permit recovery. Assert no delayed writes or retained leases. |
 | A01.10 | Check exact streams and status for every row, reverse sequential and concurrent failures, and check empty, one-way and mismatched streams. A successful later session cannot erase overload. Run A01.6 against the previous binary, including unsupported `fixture` in ordinary builds. |
 
