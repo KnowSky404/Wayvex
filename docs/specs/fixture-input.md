@@ -3,8 +3,37 @@
 This is a design contract for the first owned test fixture under the
 [alpha scope](alpha-runtime.md). It refines [A01.1–6](outbound-fixture.md)
 at `a680a699a1c2cd47849f113276c1bfe67d1a352baaa78d54b186bf2efb06415c`.
-No command or parser is implemented here. Approval of this document alone
-does not authorize implementation, new dependencies, network tests or release.
+Only the offline subset below can proceed under the separate
+[repository exception](../../AGENTS.md). All invocation, isolation,
+identity, transport and lifecycle behavior remains proposed.
+
+## Offline prototype
+
+Require independent local and remote code and security approval of this
+scope and merge it before coding. Limit implementation to a private
+`#[cfg(test)]` module registered in `src/main.rs`, with dependency-free
+Rust and synthetic in-memory inputs. No CLI or runtime entry point,
+files, sockets, DNS, context, resolver or connector calls, secret material,
+authentication, TLS, handshake, codec integration or release changes.
+Keep the existing policy engine and request codec unchanged.
+
+- **F1** Parse the [bounded input](#one-bounded-input) into typed fields.
+  Exercise A01.7 grammar and size cases, including the example, both IP
+  families and exact limits. Treat the slot as an inert label. Return
+  only `invalid_config` for malformed input, invalid snapshot or a route
+  that does not name a declared route candidate.
+- **F2** Apply only [startup step 2](#startup-in-order) once. Exercise
+  rule and default selection, freshness, unusable default and rejected
+  choices from A01.1–2. Return `policy_denied` for a valid snapshot
+  that fails selection. Success means only a matching policy decision.
+  Keep diagnostics fixed and free of input. No external hooks or I/O.
+- **F3** Compare the previous and proposed ordinary binaries on A01.6
+  synthetic cases, including unsupported `fixture`. Match exit status,
+  stdout and stderr byte for byte.
+
+These checks cannot establish ownership, runtime counters or interoperability.
+A01 through A04 remain open. Revert the module and its registration to
+withdraw the prototype before reverting this exception.
 
 ## Invocation and authority
 

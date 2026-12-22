@@ -27,6 +27,12 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   may separately permit only dependency-free in-memory VLESS framing over
   synthetic fixtures. That exception does not permit authentication, REALITY,
   networking, CLI changes, dependency changes or release, and cannot close A02.
+  After independent local and remote code and security approval and merge
+  of the [offline fixture contract](docs/specs/fixture-input.md#offline-prototype),
+  a private `#[cfg(test)]` module may parse bounded synthetic fixture bytes
+  and evaluate v1 policy in memory only. No dependencies, I/O, secret
+  material, resolver, connector, protocol work, CLI changes or release.
+  This separate exception cannot close A01 or A02.
   No scanning, packet capture, live or unowned targets, real service profiles
   or other protocols are in scope. Keep credentials and private data out of
   code, tests and logs. No default CI network access or review gate is lifted.
