@@ -46,6 +46,9 @@ A01.7–10. The harness owns the fixture context and its shutdown.
 
 ## A02 · TLS library feasibility
 
+The [client interface assessment](provider-boundary.md) compares rustls
+and OpenSSL and defines the evidence needed to revisit this decision.
+
 Screened the public API documented for **rustls 0.23.49**. No library was
 added or executed. The [release listing](https://docs.rs/crate/rustls/0.23.49)
 records multiple December 2026 updates and offers Apache-2.0, MIT or ISC.
