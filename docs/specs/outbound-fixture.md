@@ -2,8 +2,9 @@
 
 Draft for independent review against [the alpha design](alpha-runtime.md)
 at Wayvex `60b43c57607eb1e83360f804282f5e87d70a6c3610fea86f09492f34e33073a3`.
-A01 and A02 remain open. This proposal grants no implementation or release
-approval. The existing codec is request-only, test-only and unauthenticated.
+The [A01 input and outcome contract](fixture-input.md) records the fixture
+decisions. A01 implementation tests and A02 remain open. This proposal
+grants no implementation or release approval. The existing codec is request-only, test-only and unauthenticated.
 
 ## A01 · One fixture, one policy decision
 
@@ -39,10 +40,14 @@ clock and byte-counting sink. Check the counters after cancellation as well.
 Any static or policy rejection terminates startup before binding. At runtime
 emit at most one fixed terminal reason per session, without nested provider
 errors, input values, IDs or payload. Keep existing offline exit codes
-separate from these internal reasons. The opt-in command spelling, input
-serialization, secret handle lifecycle and exit codes still need agreement.
+separate from these internal reasons. Use the [fixture contract](fixture-input.md)
+for invocation, serialization, identity lifetime, failure precedence and
+A01.7–10. The harness owns the fixture context and its shutdown.
 
 ## A02 · TLS library feasibility
+
+The [client interface assessment](provider-boundary.md) compares rustls
+and OpenSSL and defines the evidence needed to revisit this decision.
 
 Screened the public API documented for **rustls 0.23.49**. No library was
 added or executed. The [release listing](https://docs.rs/crate/rustls/0.23.49)
