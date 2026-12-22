@@ -18,13 +18,45 @@ implement a response codec, run a peer or change the [provider gates](provider-b
   pin `github.com/xtls/reality` at `v0.0.0-20261108101329-4bb46b2afd8b`.
   The [release workflow](https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/.github/workflows/release.yml#L216-L256)
   also packages cached geographic data. Review bundled assets separately.
-  No archive or executable was acquired, hashed or run here.
 - [Xray-core](https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/LICENSE) and [REALITY](https://github.com/XTLS/REALITY/blob/4bb46b2afd8b/LICENSE)
   carry MPL-2.0. [XTLS documentation](https://github.com/XTLS/Xray-docs-next/blob/3bb8619a1c4bbd57a9d1f27248f661756231daf1/LICENSE) carries CC BY-SA 4.0.
   Use these as references only. Author Wayvex code and test vectors independently.
   Keep the peer external to Wayvex. Exclude its code, data, binaries and
   dependencies from the product and verify that separation in the build
   graph and artifact inventory. Review all notices before any redistribution.
+
+## Static archive check
+
+The 16,754,078-byte [official ZIP](https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip)
+matched the published SHA-256 above. The check capped the download at
+24 MiB, allowed at most 32 entries and limited expanded data to 48 MiB
+per file and 96 MiB total. All five entries were read as data in memory
+with ZIP integrity checks. No entry was installed, loaded as a program
+or run. The following SHA-256 values were computed locally.
+
+| Member | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `xray` | 35,434,620 | `e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d` |
+| `geosite.dat` | 7,760,982 | `daaae9760ab5e687845817967257a6e9883d42ac9c09f4b774a32bd5cb39b4d7` |
+| `geoip.dat` | 2,950,563 | `283119b5c7679d3cc9a750e1b6da693ecfd42e5d5036b57f0c2d0505f76e36f4` |
+| `README.md` | 12,750 | `067de2af6dc3cfdd17e64ce8e9d47fd0dd4371570f0aa69938a9d51acd0143b3` |
+| `LICENSE` | 16,725 | `1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5` |
+
+The README and license match the release commit byte for byte. The
+`xray` ELF header identifies little-endian x86-64. Its embedded
+[Go build information](https://github.com/golang/go/blob/go1.27.3/src/debug/buildinfo/buildinfo.go#L185-L257)
+reports Go 1.27.3, Linux/amd64, `GOAMD64=v1`, `CGO_ENABLED=0` and
+`github.com/xtls/xray-core/main`. All 44 dependency records, including
+REALITY, match the pinned `go.mod` paths and versions and `go.sum`
+module hashes. This compares metadata only. The underlying dependencies
+and geographic data sources have not been independently audited.
+
+**Source-to-build evidence remains open.** The [workflow](https://github.com/XTLS/Xray-core/blob/676eaf66f8f05d4d558ee7a74b4736623d3feeb9/.github/workflows/release.yml#L192-L225)
+selects Go from `go.mod` with latest-patch checking, derives a build label
+from Git and [disables VCS stamping](https://pkg.go.dev/cmd/go@go1.27.3#hdr-Compile_packages_and_dependencies).
+The main module reports `(devel)` with no VCS revision. A verified build
+attestation binding these bytes to the full source revision and inputs,
+or an independently reproduced build, could supply the missing evidence.
 
 ## Which response to expect
 
@@ -75,8 +107,8 @@ for transport errors, stalls and cancellation.
   may also reach an auxiliary target. Require an exclusively owned,
   distinct loopback target, no DNS or external egress and no VLESS fallback.
   Count auxiliary activity separately from destination delivery.
-- Independently verify archive and executable digests, source-to-build
-  evidence, target, dependencies and current advisories. Stop on a mismatch
-  or missing evidence. Require separate scope approval, a reviewed
+- Recheck the selected archive and executable against the digests above.
+  Verify build provenance, target, dependencies and current advisories.
+  Stop on a mismatch or missing evidence. Require separate scope approval, a reviewed
   authentication provider and an isolation plan. Only a subsequent owned
   run tied to the exact peer and Wayvex revisions can demonstrate interoperability.
