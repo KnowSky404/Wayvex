@@ -50,22 +50,72 @@ Licenses describe the named packages only. No candidate has passed A02.
 | [GnuTLS 3.8.13](https://www.gnutls.org/manual/html_node/Core-TLS-API.html) · C | `gnutls_session_set_id` accepts a supplied client ID. The documented handshake hooks and certificate callback do not establish a finalization step that keeps the transcript consistent. | High. Requires an audited Rust binding, native builds and proof of TLS 1.3 behavior. [Core library](https://gnutls.org/) LGPL-2.1-or-later, security and bug-fix release on 2026-04-29. |
 | [uTLS v1.8.2](https://pkg.go.dev/github.com/refraction-networking/utls@v1.8.2#UConn.BuildHandshakeState) · Go | Exposes client handshake state and [a session ID field](https://pkg.go.dev/github.com/refraction-networking/utls@v1.8.2#PubClientHelloMsg). Rebuilding state depends on the selected mode. Ownership across the Rust boundary and retry behavior still need review. | Highest integration cost. Requires a second runtime, a reviewed in-process boundary and Go security tracking. [BSD-3-Clause](https://github.com/refraction-networking/utls/blob/v1.8.2/LICENSE), [advisory fixed in 1.8.2](https://github.com/refraction-networking/utls/security/advisories/GHSA-rrxv-pmq9-x67r). |
 
-### Rust fork provenance and limits
+### Static review of shaped-rustls 0.23.4600
 
-The [registry index](https://index.crates.io/sh/ap/shaped-rustls) listed one
-release on 2026-11-23. The [manifest](https://docs.rs/crate/shaped-rustls/0.23.4600/source/Cargo.toml)
-offers Apache-2.0, ISC or MIT. The [package metadata](https://docs.rs/crate/shaped-rustls/0.23.4600/source/.cargo_vcs_info.json)
-names revision `474a31b7cb158a681970d048734abc7d7b4d1adc`.
-The registry SHA-256 is `bca996193e4d5b1769d8518203ab6b77d3d28599b42779a38778595dc2ab33cf`.
-No archive was downloaded or independently hashed.
+**Exclude this release under the current contract.** Its TLS 1.3
+[certificate-entry parser](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/src/msgs/handshake.rs#L1982-L2018)
+ignores unknown extension types even with customization off. The [upstream parser](https://github.com/rustls/rustls/blob/f04804fa13341a9b1dc02b5d1dd8a746f2c4b7fb/rustls/src/msgs/handshake.rs#L1743-L1766)
+in 0.23.46 and 0.23.49 returns `UnknownCertificateExtension`. The fork adds
+a [unit test expecting acceptance](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/src/msgs/handshake_test.rs#L158-L163)
+and [excludes the corresponding BoGo case](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/bogo/config.json.in).
+No feature switches this behavior off. The later
+[server certificate verifier](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/src/verify.rs#L83-L90)
+never receives the discarded extensions. It cannot recover strict rejection.
+This is a TLS message parsing difference. The verifier interface and
+`src/webpki/` files match 0.23.46 byte for byte.
 
-The [published fork notes](https://docs.rs/crate/shaped-rustls/0.23.4600)
-identify rustls 0.23.46 as the base. [Upstream 0.23.49](https://github.com/rustls/rustls/releases/tag/v%2F0.23.49)
-has since shipped. The fork requires manual upstream advisory tracking
-and rebases. It also ignores an unknown TLS 1.3 certificate-entry extension
-where upstream rejects it, even with customization off, and disables the
-corresponding conformance test. Require evidence that the chosen build
-preserves strict certificate handling and passes negative tests.
+#### Package and source checks
+
+On 2026-12-22 the [index](https://index.crates.io/sh/ap/shaped-rustls)
+listed one release, [published by aimalygin](https://crates.io/api/v1/crates/shaped-rustls/0.23.4600)
+on 2026-11-23. The separately fetched [archive](https://static.crates.io/crates/shaped-rustls/shaped-rustls-0.23.4600.crate)
+was 423,579 bytes. Its computed SHA-256 matched the index value
+`bca996193e4d5b1769d8518203ab6b77d3d28599b42779a38778595dc2ab33cf`.
+Both comparison archives ([0.23.46](https://static.crates.io/crates/rustls/rustls-0.23.46.crate)
+and [0.23.49](https://static.crates.io/crates/rustls/rustls-0.23.49.crate))
+also matched the [rustls index](https://index.crates.io/ru/st/rustls).
+
+Of the 109 packaged Rust files under `src/`, 93 matched 0.23.46,
+14 changed and two were added. All 16 changed or added files, the original
+crate manifest and README matched the [declared revision](https://github.com/aimalygin/shaped-rustls/commit/474a31b7cb158a681970d048734abc7d7b4d1adc)
+byte for byte. This comparison covers selected files. [Cargo metadata](https://doc.rust-lang.org/cargo/commands/cargo-package.html)
+alone cannot authenticate a publisher or attest to a whole build.
+
+The archive carries the same Apache-2.0, ISC and MIT texts as 0.23.46,
+with no separate NOTICE file. The [manifest](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/Cargo.toml)
+offers a choice. The [ISC option](https://docs.rs/crate/shaped-rustls/0.23.4600/source/LICENSE-ISC)
+requires retaining copyright and permission notices in all copies.
+Review MPL-2.0 compatibility and all native and transitive notices against
+the actual distribution before adoption.
+
+#### Build, resource and maintenance limits
+
+- The minimum Rust version is 1.85. Defaults include logging, TLS 1.2
+  and `aws_lc_rs`, which adds `shake` 0.1 and enables native `aws-lc-sys`.
+  Changes extend to key exchange code. The [fork-specific workflow](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/.github/workflows/shaped.yml)
+  specifies Ubuntu with `ring` added to defaults in its test matrix.
+  [AWS-LC platform coverage](https://aws.github.io/aws-lc-rs/platform_support.html)
+  includes x86-64 and Arm64 GNU/Linux. This review qualifies no Wayvex
+  build of the fork. Its feature graph and native toolchain remain open.
+- The [buffered reader](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/src/msgs/deframer/buffers.rs#L213-L258)
+  requests the [full record window](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/src/msgs/message/mod.rs#L253-L262)
+  (18,437 bytes) when `is_joining_hs` is false, even with no buffered data.
+  Upstream 0.23.46 starts at 4,096 bytes. Measure total provider memory
+  separately from the relay buffers.
+- [RustSec advisories 2026-0346 through 0349](https://rustsec.org/packages/rustls.html)
+  list upstream 0.23.46 as patched. Review the fork separately. Its
+  `src/server/tls13.rs` still matches 0.23.46 and lacks the
+  [0.23.47 server early-data fix](https://github.com/rustls/rustls/releases/tag/v%2F0.23.47), outside this outbound profile.
+  [0.23.48](https://github.com/rustls/rustls/releases/tag/v%2F0.23.48) and [0.23.49](https://github.com/rustls/rustls/releases/tag/v%2F0.23.49)
+  changed group preferences and client key shares. Recheck behavior on rebase.
+- The [fork notes](https://docs.rs/crate/shaped-rustls/0.23.4600) direct bugs
+  to the fork and warn that upstream advisories need manual tracking.
+  Its [security policy](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/SECURITY.md)
+  matches upstream 0.23.46 and directs security reports to upstream rustls.
+  A fork-specific private reporting path, patch owner and response time
+  remain unverified.
+
+#### Session binding
 
 The finalizer receives bytes. Neither its signature nor the documented
 [construction context](https://docs.rs/shaped-rustls/0.23.4600/rustls/client/struct.ClientHelloContext.html)
@@ -73,10 +123,15 @@ establishes access to a per-session authentication context. Require a
 supported way to bind verification to the same connection without secret
 extraction, including a defined retry or rejection policy.
 
-### Smallest decision
+### Decision for the owner
 
-Decide whether to **review a provider-managed finalizer for eligibility**.
-The [fork's implementation](https://docs.rs/shaped-rustls/0.23.4600/src/rustls/client/hs.rs.html#1400-1416)
+**Prefer waiting for a maintained release with strict parsing and negative
+test evidence.** That defers integration without taking on TLS maintenance.
+A separately authorized fork would make Wayvex responsible for those
+parser changes, conformance tests, patch tracking and security response.
+Neither path alone resolves session binding or finalizer eligibility.
+
+The [fork's implementation](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/src/client/hs.rs#L1400-L1416)
 operates on an already encoded message before the provider commits it.
 The current prohibition on post-serialization rewriting remains in force.
 Any exception requires an explicit, independently reviewed scope decision.
@@ -85,8 +140,8 @@ Never edit emitted records, extract secrets or relax peer checks.
 If that class of API stays excluded, require a supported construction-time
 interface. The broader [rustls customization request](https://github.com/rustls/rustls/issues/1932)
 was closed as a duplicate. It supplies no commitment to a narrower API.
-Meanwhile, a source and license review of the fork's delta and independent
-peer and response-framing evidence can proceed without running a peer.
+Independent peer and response-framing evidence can still be reviewed
+without running a peer.
 
 ## Engineering decision and evidence required
 
@@ -94,9 +149,7 @@ Prefer a maintained TLS library with a documented, versioned client
 interface. Keep Wayvex responsible for its protocol state and let the
 library own the TLS transcript and standard cryptographic operations.
 A supported upstream extension could preserve that division. Its
-availability depends on upstream acceptance and delivery. A private TLS
-fork would transfer
-security patching, conformance testing and audit work to Wayvex. No such
+availability depends on upstream acceptance and delivery. No private TLS
 fork is proposed for this milestone. Changing the primitive provider
 alone would leave the client interface question unanswered.
 
