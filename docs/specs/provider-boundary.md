@@ -130,6 +130,8 @@ test evidence.** That defers integration without taking on TLS maintenance.
 A separately authorized fork would make Wayvex responsible for those
 parser changes, conformance tests, patch tracking and security response.
 Neither path alone resolves session binding or finalizer eligibility.
+The [rustls maintenance assessment](tls-maintenance.md) estimates the
+work and identifies the evidence each path would need.
 
 The [fork's implementation](https://github.com/aimalygin/shaped-rustls/blob/474a31b7cb158a681970d048734abc7d7b4d1adc/rustls/src/client/hs.rs#L1400-L1416)
 operates on an already encoded message before the provider commits it.
