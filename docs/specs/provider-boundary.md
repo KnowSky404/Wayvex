@@ -140,8 +140,9 @@ Never edit emitted records, extract secrets or relax peer checks.
 If that class of API stays excluded, require a supported construction-time
 interface. The broader [rustls customization request](https://github.com/rustls/rustls/issues/1932)
 was closed as a duplicate. It supplies no commitment to a narrower API.
-Independent peer and response-framing evidence can still be reviewed
-without running a peer.
+The [reference peer assessment](reference-peer.md) pins an external
+server candidate and defines response expectations. A02.2 remains open
+pending build verification and independent acceptance of the test plan.
 
 ## Engineering decision and evidence required
 
