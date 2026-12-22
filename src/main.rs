@@ -1,4 +1,6 @@
 mod config;
+#[cfg(test)]
+mod fixture;
 mod policy;
 #[cfg(test)]
 mod vless_header;
