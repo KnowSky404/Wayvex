@@ -111,12 +111,12 @@ class PreflightTests(unittest.TestCase):
     def test_ci_marks_only_version_changes_as_candidates(self):
         base = "f" * 64
         manifest = self.manifest.read_text()
-        self.git.side_effect = [manifest, *self.repo, self.tag + "\n"]
+        self.git.side_effect = ["commit\n", manifest, *self.repo, self.tag + "\n"]
         self.assertEqual(release.check(self.root, base=base), (self.version, False))
         old = manifest.replace(self.version, "1.2.2")
-        self.git.side_effect = [old, *self.repo, ""]
+        self.git.side_effect = ["commit\n", old, *self.repo, ""]
         self.assertEqual(release.check(self.root, base=base), (self.version, True))
-        self.git.side_effect = [old, *self.repo, self.tag + "\n"]
+        self.git.side_effect = ["commit\n", old, *self.repo, self.tag + "\n"]
         with self.assertRaisesRegex(ValueError, "exceed"):
             release.check(self.root, base=base)
         with self.assertRaisesRegex(ValueError, "SHA-256"):
@@ -125,7 +125,7 @@ class PreflightTests(unittest.TestCase):
     def test_changed_source_must_advance_before_the_first_tag(self):
         for previous in ("1.2.3", "2.0.0", "1.2.3-rc.10+003", "1.2.3-rc.10"):
             self.git.side_effect = [
-                self.manifest.read_text().replace(self.version, previous), *self.repo, ""
+                "commit\n", self.manifest.read_text().replace(self.version, previous), *self.repo, ""
             ]
             with self.subTest(previous=previous), self.assertRaisesRegex(ValueError, "base version"):
                 release.check(self.root, base="f" * 64)
@@ -212,6 +212,27 @@ class GitPreflightTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertIn("exceed all previous Wayvex releases", result.stderr)
+
+    def test_base_must_identify_a_commit_directly(self):
+        base = self.commit_version("0.1.0")
+        self.git("tag", "-a", "v0.1.0", "-m", "synthetic release")
+        for name in ("HEAD^{tree}", "HEAD:Cargo.toml", "refs/tags/v0.1.0"):
+            with self.subTest(name=name):
+                result = self.check_cli("--base", self.git("rev-parse", name))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("base object must be a commit", result.stderr)
+        self.assertEqual(self.check_cli("--base", base).returncode, 0)
+        self.assertEqual(self.check_cli("--base", "0" * 64).returncode, 1)
+
+    def test_base_reads_original_commit_even_with_a_local_replacement(self):
+        base = self.commit_version("0.2.0")
+        replacement = self.commit_version("0.1.0")
+        self.git("replace", base, replacement)
+        result = self.check_cli("--base", base)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("changed version must exceed the base version", result.stderr)
 
     def test_real_untagged_base_rejects_metadata_only_change(self):
         base = self.commit_version("0.2.0-alpha.2+one")
