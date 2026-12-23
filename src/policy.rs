@@ -239,6 +239,9 @@ impl<'a> Decision<'a> {
 }
 
 #[cfg(test)]
+mod differential;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{self, Sample};
