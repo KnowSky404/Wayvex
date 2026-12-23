@@ -277,6 +277,50 @@ fn byte_limit_is_explicit_and_inclusive() {
 }
 
 #[test]
+fn invalid_utf8_is_private_and_size_errors_take_precedence() {
+    use std::{fs, io::Write};
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("utf8-{}.wvx", std::process::id()));
+    let file = path.to_str().unwrap();
+    let mut bytes = include_bytes!("fixtures/policy.wvx").to_vec();
+    let valid_prefix = bytes.len().to_string();
+    bytes.extend_from_slice(b"\xffprivate\n");
+    let exact = bytes.len().to_string();
+    let one_short = (bytes.len() - 1).to_string();
+    fs::File::create_new(&path)
+        .unwrap()
+        .write_all(&bytes)
+        .unwrap();
+
+    let oversized = "cannot read configuration: configuration exceeds byte limit";
+    for args in [
+        &["validate", file][..],
+        &["validate", file, "--diagnostics"],
+        &["validate", file, "--summary"],
+        &["explain", file, "host", "office.example"],
+        &["explain", file, "host", "office.example", "--trace"],
+    ] {
+        check(
+            args,
+            3,
+            "cannot read configuration: stream did not contain valid UTF-8",
+        );
+        for (limit, expected) in [
+            (&exact, "cannot read configuration: invalid UTF-8"),
+            // Invalid byte inside the cap, then as the first byte beyond it.
+            (&one_short, oversized),
+            (&valid_prefix, oversized),
+        ] {
+            let mut limited = args.to_vec();
+            limited.extend(["--max-config-bytes", limit.as_str()]);
+            check(&limited, 3, expected);
+        }
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn invalid_byte_limits_are_usage_errors() {
     let flag = "--max-config-bytes";
     let usage = "Unsupported arguments. Try wayvex --help.";
