@@ -124,8 +124,11 @@ refs only inside disposable repositories.
 Exit 0 reports the four matching IDs. The helper checks local `origin/main`,
 `HEAD`, exact ordered parents, the supplied tree, the ordinary stage-zero
 index and raw regular file bytes and executable bits. It rejects shallow
-history, hidden tracking flags, symlinks, submodules, transformed bytes and
-non-ignored untracked files. Ignored outputs are outside this comparison.
+history, hidden tracking flags, symlinks, submodules, transformed bytes
+and non-ignored untracked files. It stops before reading the index if the
+worktree Git directory contains any `sharedindex.*` file, even a stale one.
+Reading a split index can refresh these timestamps. Use a fresh unsplit
+checkout. Ignored outputs are outside this comparison.
 Use a fresh isolated checkout for builds. Stop on any failure or input
 change and repeat verification on a clean candidate.
 

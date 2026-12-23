@@ -124,6 +124,10 @@ class CandidateTests(unittest.TestCase):
         (self.root / ".git/shallow").write_text(self.base + "\n")
         self.verify(1, "non-shallow")
 
+    def test_reject_split_index_before_git_refreshes_shared_file(self):
+        self.git("update-index", "--split-index")
+        self.verify(1, "shared index files present")
+
     def test_intent_to_add_for_tracked_empty_file(self):
         self.git("rm", "--cached", "empty")
         self.git("add", "-N", "empty")

@@ -63,6 +63,10 @@ def check(base, head, candidate, tree):
         raise ValueError("run at the worktree root")
     if git("rev-parse", "--is-shallow-repository", "--show-object-format") != b"false\nsha256\n":
         raise ValueError("expected a non-shallow SHA-256 repository")
+    # Reading a split index can refresh sharedindex.* mtimes even without locks.
+    git_dir = git("rev-parse", "--absolute-git-dir").removesuffix(b"\n")
+    if any(name.startswith(b"sharedindex.") for name in os.listdir(git_dir)):
+        raise ValueError("shared index files present, use a fresh unsplit checkout")
     check_refs(base, candidate)
     if base == head or any(git("cat-file", "-t", oid) != b"commit\n"
                            for oid in (base, head, candidate)):
