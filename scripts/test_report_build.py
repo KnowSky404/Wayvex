@@ -22,7 +22,9 @@ PIN = b'[toolchain]\nchannel = "1.100.1"\n'
 class ReportTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(
-            ["git", *args], cwd=self.root, env=self.env, input="", text=True,
+            # A background maintenance lock from setup can outlive the commit.
+            ["git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
+            cwd=self.root, env=self.env, input="", text=True,
             capture_output=True, check=True,
         ).stdout.strip()
 
