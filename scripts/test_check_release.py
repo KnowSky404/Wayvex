@@ -213,6 +213,37 @@ class GitPreflightTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("exceed all previous Wayvex releases", result.stderr)
 
+    def check_mixed_history(self, extra_tag, reason):
+        base = self.commit_version("0.1.0")
+        self.git("tag", "v0.1.0")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "unchanged version")
+        unchanged = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(unchanged, base)
+        result = self.check_cli("--base", base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "wayvex 0.1.0 source checks passed\n")
+        self.assertEqual(result.stderr, "")
+
+        # An exact version match may be skipped, but must not end the scan.
+        self.git("tag", extra_tag, base)
+        self.assertEqual(self.git("tag", "--list").splitlines(), ["v0.1.0", extra_tag])
+
+        def assert_blocked(previous):
+            result = self.check_cli("--base", previous)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, f"release check failed: {reason}\n")
+
+        assert_blocked(base)
+        self.commit_version("0.1.1")
+        assert_blocked(unchanged)
+
+    def test_malformed_tag_after_valid_release(self):
+        self.check_mixed_history("v0.1.01", "invalid historical tag requires review")
+
+    def test_unclassified_tag_after_valid_release(self):
+        self.check_mixed_history("zz-archive", "unclassified historical tag requires review")
+
     def test_base_must_identify_a_commit_directly(self):
         base = self.commit_version("0.1.0")
         self.git("tag", "-a", "v0.1.0", "-m", "synthetic release")
