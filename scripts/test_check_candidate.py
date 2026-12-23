@@ -32,7 +32,8 @@ class CandidateTests(unittest.TestCase):
         self.git("init", "--template=", "--object-format=sha256", "-b", "fixture")
         self.file = self.root / "source"
         self.file.write_bytes(b"base\n")
-        self.git("add", "source")
+        (self.root / "empty").touch()
+        self.git("add", "source", "empty")
         self.git("commit", "-m", "base")
         self.base = self.git("rev-parse", "HEAD")
         self.git("update-ref", TRACKING, self.base)
@@ -122,6 +123,11 @@ class CandidateTests(unittest.TestCase):
         self.verify(1, "worktree root", cwd=subdir)
         (self.root / ".git/shallow").write_text(self.base + "\n")
         self.verify(1, "non-shallow")
+
+    def test_intent_to_add_for_tracked_empty_file(self):
+        self.git("rm", "--cached", "empty")
+        self.git("add", "-N", "empty")
+        self.verify(1, "staged changes")
 
     def test_dirty_index_even_with_restored_bytes(self):
         self.file.write_bytes(b"staged\n")

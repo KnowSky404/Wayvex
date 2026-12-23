@@ -42,6 +42,10 @@ def check_checkout(tree):
         files.append((Path(os.fsdecode(name)), mode, oid))
     if git("ls-files", "-v", "--stage", "-z") != index:
         raise ValueError("index or tracking flags differ from expected tree")
+    # An intent-to-add entry can look identical to a tracked empty blob above.
+    if git("diff-index", "--cached", "--name-only", "-z", "--ita-invisible-in-index",
+           "--no-ext-diff", "--no-textconv", tree, "--"):
+        raise ValueError("staged changes or intent-to-add entries present")
     if git("ls-files", "--others", "--exclude-standard", "-z"):
         raise ValueError("untracked files present")
 
