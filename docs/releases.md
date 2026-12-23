@@ -99,6 +99,44 @@ python3 -B scripts/check_release.py --tag v0.1.0
   SHA-256 digests, signatures and tag-to-commit association separately.
   Block distribution if required metadata or verification is missing.
 
+### Optional local candidate cross-check
+
+For a repeatable local snapshot, record `CANDIDATE` as the full provisional
+commit ID at creation. After the required preflight above, keep the same
+verified inputs and the independent `expected` output from the successful
+clean merge calculation. Never substitute the candidate's own tree ID.
+The existing `merge-tree --write-tree` step can create Git objects. The
+helper only compares local evidence and does not recompute the merge.
+
+```sh
+python3 -B scripts/test_check_candidate.py
+python3 -B scripts/check_candidate.py --base "$LIVE_BASE" --head "$PR_HEAD" \
+  --candidate "${CANDIDATE:?}" --tree "${expected:?}"
+```
+
+Use a trusted, quiescent, complete Linux checkout at its root with trusted
+Git, local configuration and reviewed scripts. Git must support
+`--no-lazy-fetch`. The helper ignores inherited `GIT_*` settings, global and
+system Git config and replacement objects. It disables lazy fetching,
+optional locks, transports and the filesystem monitor. The tests create
+refs only inside disposable repositories.
+
+Exit 0 reports the four matching IDs. The helper checks local `origin/main`,
+`HEAD`, exact ordered parents, the supplied tree, the ordinary stage-zero
+index and raw regular file bytes and executable bits. It rejects shallow
+history, hidden tracking flags, symlinks, submodules, transformed bytes
+and non-ignored untracked files. It stops before reading the index if the
+worktree Git directory contains any `sharedindex.*` file, even a stale one.
+Reading a split index can refresh these timestamps. Use a fresh unsplit
+checkout. Ignored outputs are outside this comparison.
+Use a fresh isolated checkout for builds. Stop on any failure or input
+change and repeat verification on a clean candidate.
+
+This is a local observation only. The helper cannot establish input
+provenance, remote freshness, complete history or tag inventory, detect
+concurrent changes reliably, or grant approval. All existing preflight,
+review and authorization requirements still apply.
+
 ## Acceptance and recovery
 
 PRE means isolated candidate acceptance. A SemVer suffix such as `-rc.1`
