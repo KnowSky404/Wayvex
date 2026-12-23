@@ -60,6 +60,56 @@ fn hostname_limits_apply_to_rules_and_targets() {
 }
 
 #[test]
+fn unsigned_time_limits_preserve_freshness_and_reject_overflow() {
+    use std::{fs, io::Write};
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("time-{}.wvx", std::process::id()));
+    let file = path.to_str().unwrap();
+    let write_snapshot = |now: u128, age: u128, at: u128| {
+        let mut fixture = fs::File::create_new(&path).unwrap();
+        writeln!(fixture, "wayvex 1 {now} {age}").unwrap();
+        writeln!(fixture, "candidate edge route {at} up").unwrap();
+        writeln!(fixture, "group pool edge\nrule hit host time.example pool").unwrap();
+        writeln!(
+            fixture,
+            "candidate deny reject\ngroup safe deny\ndefault safe"
+        )
+        .unwrap();
+    };
+
+    // Use a wider type only to render out-of-range decimal inputs.
+    let max = u128::from(u64::MAX);
+    let explain = ["explain", file, "host", "time.example"];
+    let fresh = "rule=hit group=pool candidate=edge action=route reason=first-match/fresh-up";
+    let stale = "rule=hit group=pool candidate=edge action=unavailable reason=first-match/stale";
+    for (age, at, code, decision) in [
+        (0, max, 0, fresh),
+        (10, max - 1, 0, fresh),
+        (10, max - 10, 0, fresh),
+        (10, max - 11, 4, stale),
+        (max, 0, 0, fresh),
+        (max - 1, 0, 4, stale),
+    ] {
+        write_snapshot(max, age, at);
+        check(&["validate", file], 0, "valid");
+        check(&explain, code, decision);
+        fs::remove_file(&path).unwrap();
+    }
+
+    for (now, at, message) in [
+        (max + 1, max, "expected unsigned seconds"),
+        (max, max + 1, "line 2: expected unsigned seconds"),
+        (max - 1, max, "line 2: future sample"),
+    ] {
+        write_snapshot(now, 10, at);
+        check(&["validate", file], 3, message);
+        check(&explain, 3, message);
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
 fn validates_the_entire_graph() {
     check(&["validate", POLICY], 0, "valid");
     check(
