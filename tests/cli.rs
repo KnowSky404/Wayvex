@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::{Command, Output};
+use support::Fixture;
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_wayvex"))
@@ -73,9 +76,6 @@ fn command_help_matches_the_offline_contract() {
 
 #[test]
 fn flags_in_file_position_remain_paths() {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("paths-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
     for name in [
         "--help",
         "--version",
@@ -83,8 +83,7 @@ fn flags_in_file_position_remain_paths() {
         "--trace",
         "--max-config-bytes",
     ] {
-        let file = dir.join(name);
-        std::fs::write(&file, include_bytes!("fixtures/policy.wvx")).unwrap();
+        let fixture = Fixture::new(name, include_bytes!("fixtures/policy.wvx"));
         for (args, expected) in [
             (&["validate", name][..], "valid\n"),
             (
@@ -93,7 +92,7 @@ fn flags_in_file_position_remain_paths() {
             ),
         ] {
             let output = Command::new(env!("CARGO_BIN_EXE_wayvex"))
-                .current_dir(&dir)
+                .current_dir(fixture.path().parent().unwrap())
                 .args(args)
                 .output()
                 .unwrap();
@@ -101,7 +100,36 @@ fn flags_in_file_position_remain_paths() {
             assert_eq!(output.stdout, expected.as_bytes());
             assert!(output.stderr.is_empty());
         }
-        std::fs::remove_file(file).unwrap();
     }
-    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn parallel_fixtures_keep_same_named_inputs_separate() {
+    let workers: Vec<_> = (0..8u8)
+        .map(|id| std::thread::spawn(move || Fixture::new("policy.wvx", [id])))
+        .collect();
+    let fixtures: Vec<_> = workers
+        .into_iter()
+        .map(|worker| worker.join().unwrap())
+        .collect();
+    for (id, fixture) in fixtures.into_iter().enumerate() {
+        let dir = fixture.path().parent().unwrap().to_owned();
+        assert_eq!(std::fs::read(fixture.path()).unwrap(), [id as u8]);
+        drop(fixture);
+        assert!(!dir.try_exists().unwrap());
+    }
+}
+
+#[test]
+fn unwinding_removes_only_the_owned_fixture() {
+    let sibling = Fixture::new("policy.wvx", b"keep");
+    let fixture = Fixture::new("policy.wvx", b"temporary");
+    let dir = fixture.path().parent().unwrap().to_owned();
+    let result = std::panic::catch_unwind(move || {
+        let _guard = fixture;
+        panic!("simulate a failed assertion");
+    });
+    assert!(result.is_err());
+    assert!(!dir.try_exists().unwrap());
+    assert_eq!(std::fs::read(sibling.path()).unwrap(), b"keep");
 }

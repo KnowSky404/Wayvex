@@ -1,4 +1,7 @@
+mod support;
+
 use std::process::Command;
+use support::Fixture;
 
 const POLICY: &str = "tests/fixtures/policy.wvx";
 
@@ -19,20 +22,14 @@ fn check(args: &[&str], code: i32, expected: &str) {
 
 #[test]
 fn hostname_limits_apply_to_rules_and_targets() {
-    use std::{fs, io::Write};
-
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("hostname-{}.wvx", std::process::id()));
-    let file = path.to_str().unwrap();
-    let write_rule = |host: &str| {
-        let mut fixture = fs::File::create_new(&path).unwrap();
-        writeln!(fixture, "wayvex 1 100 10").unwrap();
-        writeln!(fixture, "rule exact host {host} safe").unwrap();
-        writeln!(
-            fixture,
-            "candidate deny reject\ngroup safe deny\ndefault safe"
+    let rule = |host: &str| {
+        Fixture::new(
+            "hostname.wvx",
+            format!(
+                "wayvex 1 100 10\nrule exact host {host} safe\n\
+            candidate deny reject\ngroup safe deny\ndefault safe\n"
+            ),
         )
-        .unwrap();
     };
 
     // Vary the total length while keeping every label within 63 characters.
@@ -43,7 +40,8 @@ fn hostname_limits_apply_to_rules_and_targets() {
     assert_eq!(total(63).len(), 254);
 
     for (valid, invalid) in [(label(63), label(64)), (total(62), total(63))] {
-        write_rule(&valid);
+        let fixture = rule(&valid);
+        let file = fixture.path().to_str().unwrap();
         check(&["validate", file], 0, "valid");
         check(
             &["explain", file, "host", &valid.to_ascii_uppercase()],
@@ -51,36 +49,28 @@ fn hostname_limits_apply_to_rules_and_targets() {
             "rule=exact group=safe candidate=deny action=reject reason=first-match/explicit-reject",
         );
         check(&["explain", file, "host", &invalid], 3, "invalid host name");
-        fs::remove_file(&path).unwrap();
 
-        write_rule(&invalid);
+        let fixture = rule(&invalid);
+        let file = fixture.path().to_str().unwrap();
         check(&["validate", file], 3, "line 2: invalid host name");
-        fs::remove_file(&path).unwrap();
     }
 }
 
 #[test]
 fn unsigned_time_limits_preserve_freshness_and_reject_overflow() {
-    use std::{fs, io::Write};
-
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("time-{}.wvx", std::process::id()));
-    let file = path.to_str().unwrap();
-    let write_snapshot = |now: u128, age: u128, at: u128| {
-        let mut fixture = fs::File::create_new(&path).unwrap();
-        writeln!(fixture, "wayvex 1 {now} {age}").unwrap();
-        writeln!(fixture, "candidate edge route {at} up").unwrap();
-        writeln!(fixture, "group pool edge\nrule hit host time.example pool").unwrap();
-        writeln!(
-            fixture,
-            "candidate deny reject\ngroup safe deny\ndefault safe"
+    let snapshot = |now: u128, age: u128, at: u128| {
+        Fixture::new(
+            "time.wvx",
+            format!(
+                "wayvex 1 {now} {age}\ncandidate edge route {at} up\n\
+            group pool edge\nrule hit host time.example pool\n\
+            candidate deny reject\ngroup safe deny\ndefault safe\n"
+            ),
         )
-        .unwrap();
     };
 
     // Use a wider type only to render out-of-range decimal inputs.
     let max = u128::from(u64::MAX);
-    let explain = ["explain", file, "host", "time.example"];
     let fresh = "rule=hit group=pool candidate=edge action=route reason=first-match/fresh-up";
     let stale = "rule=hit group=pool candidate=edge action=unavailable reason=first-match/stale";
     for (age, at, code, decision) in [
@@ -91,10 +81,10 @@ fn unsigned_time_limits_preserve_freshness_and_reject_overflow() {
         (max, 0, 0, fresh),
         (max - 1, 0, 4, stale),
     ] {
-        write_snapshot(max, age, at);
+        let fixture = snapshot(max, age, at);
+        let file = fixture.path().to_str().unwrap();
         check(&["validate", file], 0, "valid");
-        check(&explain, code, decision);
-        fs::remove_file(&path).unwrap();
+        check(&["explain", file, "host", "time.example"], code, decision);
     }
 
     for (now, at, message) in [
@@ -102,10 +92,10 @@ fn unsigned_time_limits_preserve_freshness_and_reject_overflow() {
         (max, max + 1, "line 2: expected unsigned seconds"),
         (max - 1, max, "line 2: future sample"),
     ] {
-        write_snapshot(now, 10, at);
+        let fixture = snapshot(now, 10, at);
+        let file = fixture.path().to_str().unwrap();
         check(&["validate", file], 3, message);
-        check(&explain, 3, message);
-        fs::remove_file(&path).unwrap();
+        check(&["explain", file, "host", "time.example"], 3, message);
     }
 }
 
@@ -254,19 +244,8 @@ fn trace_rejects_invalid_invocations_without_echoing_input() {
 
 #[test]
 fn header_diagnostics_locate_fields_without_disclosing_values() {
-    use std::{fs, io::Write};
-
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("header-{}.wvx", std::process::id()));
-    let file = path.to_str().unwrap();
     let shape = "expected wayvex 1 NOW MAX_AGE";
     let seconds = "expected unsigned seconds";
-    let write = |input: &str| {
-        fs::File::create_new(&path)
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-    };
     for (header, line, field, legacy) in [
         ("", 1, "HEADER", "missing header"),
         ("private\x1b[31m 1 100 10", 3, "MAGIC", shape),
@@ -279,7 +258,8 @@ fn header_diagnostics_locate_fields_without_disclosing_values() {
         ("wayvex 1 100 18446744073709551616", 3, "MAX_AGE", seconds),
         ("wayvex 1 100 private\x1b[31m", 3, "MAX_AGE", seconds),
     ] {
-        write(&format!("\r\n \t\r\n{header}\r\n"));
+        let fixture = Fixture::new("header.wvx", format!("\r\n \t\r\n{header}\r\n"));
+        let file = fixture.path().to_str().unwrap();
         check(&["validate", file], 3, legacy);
         check(
             &["validate", file, "--diagnostics"],
@@ -291,7 +271,6 @@ fn header_diagnostics_locate_fields_without_disclosing_values() {
             3,
             "invalid configuration",
         );
-        fs::remove_file(&path).unwrap();
     }
 
     // A valid header must not expose a later duplicate ID or invalid reference.
@@ -299,13 +278,13 @@ fn header_diagnostics_locate_fields_without_disclosing_values() {
         "candidate private direct\ncandidate private reject",
         "default private",
     ] {
-        write(&format!("wayvex 1 100 10\n{body}"));
+        let fixture = Fixture::new("header.wvx", format!("wayvex 1 100 10\n{body}"));
+        let file = fixture.path().to_str().unwrap();
         check(
             &["validate", file, "--diagnostics"],
             3,
             "invalid configuration",
         );
-        fs::remove_file(&path).unwrap();
     }
 }
 
@@ -328,16 +307,10 @@ fn diagnostics_still_validate_the_graph_and_reject_unsupported_options() {
 
 #[test]
 fn byte_limit_is_explicit_and_inclusive() {
-    use std::io::Write;
-
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("size-{}.wvx", std::process::id()));
-    let file = path.to_str().unwrap();
     let mut bytes = include_bytes!("fixtures/policy.wvx").to_vec();
     bytes.resize(1_048_577, b' ');
-    let mut fixture = std::fs::File::create_new(&path).unwrap();
-    fixture.write_all(&bytes).unwrap();
-    drop(fixture);
+    let fixture = Fixture::new("size.wvx", bytes);
+    let file = fixture.path().to_str().unwrap();
 
     for limit in ["1048578", "67108864"] {
         check(&["validate", file, "--max-config-bytes", limit], 0, "valid");
@@ -364,26 +337,18 @@ fn byte_limit_is_explicit_and_inclusive() {
         assert!(limited.stdout.is_empty());
         assert_eq!(limited.stderr, format!("{error}\n").as_bytes());
     }
-    std::fs::remove_file(path).unwrap();
     check(&["validate", POLICY, "--max-config-bytes", "1"], 3, error);
 }
 
 #[test]
 fn invalid_utf8_is_private_and_size_errors_take_precedence() {
-    use std::{fs, io::Write};
-
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("utf8-{}.wvx", std::process::id()));
-    let file = path.to_str().unwrap();
     let mut bytes = include_bytes!("fixtures/policy.wvx").to_vec();
     let valid_prefix = bytes.len().to_string();
     bytes.extend_from_slice(b"\xffprivate\n");
     let exact = bytes.len().to_string();
     let one_short = (bytes.len() - 1).to_string();
-    fs::File::create_new(&path)
-        .unwrap()
-        .write_all(&bytes)
-        .unwrap();
+    let fixture = Fixture::new("utf8.wvx", bytes);
+    let file = fixture.path().to_str().unwrap();
 
     let oversized = "cannot read configuration: configuration exceeds byte limit";
     for args in [
@@ -409,7 +374,6 @@ fn invalid_utf8_is_private_and_size_errors_take_precedence() {
             check(&limited, 3, expected);
         }
     }
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -442,8 +406,6 @@ fn invalid_byte_limits_are_usage_errors() {
 
 #[test]
 fn summary_counts_declarations_only_after_full_validation() {
-    use std::io::Write;
-
     check(
         &[
             "validate",
@@ -466,8 +428,6 @@ fn summary_counts_declarations_only_after_full_validation() {
         "cannot read configuration: configuration exceeds byte limit",
     );
 
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("summary-{}.wvx", std::process::id()));
     for (body, code, message) in [
         (
             "candidate local direct\ngroup safe local\ngroup unused local\ndefault safe",
@@ -485,15 +445,9 @@ fn summary_counts_declarations_only_after_full_validation() {
             "invalid configuration",
         ),
     ] {
-        let mut file = std::fs::File::create_new(&path).unwrap();
-        writeln!(file, "wayvex 1 100 10\n{body}").unwrap();
-        drop(file);
-        check(
-            &["validate", path.to_str().unwrap(), "--summary"],
-            code,
-            message,
-        );
-        std::fs::remove_file(&path).unwrap();
+        let fixture = Fixture::new("summary.wvx", format!("wayvex 1 100 10\n{body}\n"));
+        let file = fixture.path().to_str().unwrap();
+        check(&["validate", file, "--summary"], code, message);
     }
 }
 
