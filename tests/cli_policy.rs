@@ -18,6 +18,48 @@ fn check(args: &[&str], code: i32, expected: &str) {
 }
 
 #[test]
+fn hostname_limits_apply_to_rules_and_targets() {
+    use std::{fs, io::Write};
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("hostname-{}.wvx", std::process::id()));
+    let file = path.to_str().unwrap();
+    let write_rule = |host: &str| {
+        let mut fixture = fs::File::create_new(&path).unwrap();
+        writeln!(fixture, "wayvex 1 100 10").unwrap();
+        writeln!(fixture, "rule exact host {host} safe").unwrap();
+        writeln!(
+            fixture,
+            "candidate deny reject\ngroup safe deny\ndefault safe"
+        )
+        .unwrap();
+    };
+
+    // Vary the total length while keeping every label within 63 characters.
+    let part = "a".repeat(60);
+    let total = |n| format!("{part}.{part}.{part}.{}.example", "b".repeat(n));
+    let label = |n| format!("{}.example", "a".repeat(n));
+    assert_eq!(total(62).len(), 253);
+    assert_eq!(total(63).len(), 254);
+
+    for (valid, invalid) in [(label(63), label(64)), (total(62), total(63))] {
+        write_rule(&valid);
+        check(&["validate", file], 0, "valid");
+        check(
+            &["explain", file, "host", &valid.to_ascii_uppercase()],
+            0,
+            "rule=exact group=safe candidate=deny action=reject reason=first-match/explicit-reject",
+        );
+        check(&["explain", file, "host", &invalid], 3, "invalid host name");
+        fs::remove_file(&path).unwrap();
+
+        write_rule(&invalid);
+        check(&["validate", file], 3, "line 2: invalid host name");
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
 fn validates_the_entire_graph() {
     check(&["validate", POLICY], 0, "valid");
     check(
