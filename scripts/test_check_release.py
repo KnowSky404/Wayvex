@@ -244,6 +244,42 @@ class GitPreflightTests(unittest.TestCase):
     def test_unclassified_tag_after_valid_release(self):
         self.check_mixed_history("zz-archive", "unclassified historical tag requires review")
 
+    def test_shallow_checkout_requires_complete_history_even_with_visible_base(self):
+        self.git("add", "scripts/check_release.py")
+        oldest = self.commit_version("0.1.0")
+        self.git("tag", "v0.1.0")
+        base = self.commit_version("0.2.0")
+        head = self.commit_version("0.3.0")
+
+        # Local path clones can ignore --depth. Only allow the file transport.
+        self.enterContext(patch.dict(os.environ, GIT_ALLOW_PROTOCOL="file"))
+        clone = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.git("clone", "--template=", "--depth=2", self.root.as_uri(), clone)
+        self.root = clone
+        self.checker = clone / "scripts" / "check_release.py"
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
+        self.assertEqual(self.git("rev-list", "HEAD").splitlines(), [head, base])
+        self.assertEqual(self.git("tag", "--list"), "")
+
+        for args in ((), ("--base", base), ("--tag", "v0.3.0")):
+            with self.subTest(args=args):
+                result = self.check_cli(*args)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(
+                    result.stderr,
+                    "release check failed: use a full checkout with all release tags\n",
+                )
+
+        self.git("fetch", "--unshallow", "--tags", "origin")
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "false")
+        self.assertEqual(self.git("rev-list", "HEAD").splitlines(), [head, base, oldest])
+        self.assertEqual(self.git("rev-parse", "refs/tags/v0.1.0"), oldest)
+        result = self.check_cli("--base", base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "wayvex 0.3.0 candidate checks passed\n")
+        self.assertEqual(result.stderr, "")
+
     def test_base_must_identify_a_commit_directly(self):
         base = self.commit_version("0.1.0")
         self.git("tag", "-a", "v0.1.0", "-m", "synthetic release")
