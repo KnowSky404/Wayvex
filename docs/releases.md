@@ -155,6 +155,38 @@ verify the delivered version and rerun CLI acceptance. On failure halt
 rollout, restore the prior compatible build or prepare a higher corrective
 version. Preserve published bytes and report the outcome.
 
+### Optional local build evidence
+
+From the root of a trusted, quiescent Linux checkout, after a frozen build,
+use the following example with the actual declared target and version.
+Use Python 3.11+ and Git with SHA-256 and `--no-lazy-fetch` support.
+Supply only public labels. The first argument selects `target/debug/wayvex`
+or `target/release/wayvex` in the default native Cargo layout.
+
+```sh
+python3 -B scripts/test_report_build.py
+python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.1.0
+```
+
+The reporter writes one deterministic JSON line to stdout.
+
+- `committed_source` records local HEAD, its tree, the committed Rust
+  channel pin and SHA-256 of the committed `Cargo.lock` bytes. Staged and
+  working changes are excluded. Keep the separate clean checkout checks.
+- `local_file` records the relative path, byte count and SHA-256 of the
+  existing file. The reporter reads it without execution or modification.
+  A missing, empty, non-regular or symlinked output, detected file change
+  or observed HEAD movement fails the report. Discard evidence on any
+  error or concurrent change. This snapshot cannot detect all races.
+- `unverified_claims` contains the supplied target label and SemVer.
+  `build_provenance_verified` is always false. Matching digests identify
+  bytes only. Record actual compiler, target, build commands, flags,
+  environment and outcomes independently. Verify architecture, version,
+  source-to-build provenance and signatures separately.
+
+The reporter uses the candidate helper's read-only Git invocation. It
+does not fetch, build, write Git state, verify approval or change any gate.
+
 This release-only adoption follows
 [Manifest workflow §6](https://github.com/KnowSky404/Manifest/blob/b6a1fd6f8857e8bfa564b4e92aa69079eebafa51/docs/AI_NATIVE_DEVELOPMENT_WORKFLOW.md#6-candidate-and-release-management)
 and the [initialization standard](https://github.com/KnowSky404/Manifest/blob/b6a1fd6f8857e8bfa564b4e92aa69079eebafa51/docs/PROJECT_INITIALIZATION.md)
