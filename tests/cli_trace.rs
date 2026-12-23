@@ -1,22 +1,19 @@
-use std::{fmt::Write as _, fs, io::Write as _, process, thread};
+mod support;
+
+use std::{fmt::Write as _, process};
+use support::Fixture;
 
 fn explain(input: &str, trace: bool, code: i32) -> String {
-    let path = std::env::temp_dir().join(format!(
-        "wayvex-{}-{:?}.wvx",
-        process::id(),
-        thread::current().id()
-    ));
-    fs::File::create_new(&path)
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    let fixture = Fixture::new("trace.wvx", input);
     let mut command = process::Command::new(env!("CARGO_BIN_EXE_wayvex"));
-    command.arg("explain").arg(&path).args(["host", "x"]);
+    command
+        .arg("explain")
+        .arg(fixture.path())
+        .args(["host", "x"]);
     if trace {
         command.arg("--trace");
     }
     let output = command.output().unwrap();
-    fs::remove_file(path).unwrap();
     assert_eq!(output.status.code(), Some(code));
     if code == 3 {
         assert!(output.stdout.is_empty());
