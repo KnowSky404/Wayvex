@@ -53,12 +53,16 @@ def source_version(root):
         version = manifest_version(tomllib.load(file))
     with (root / "Cargo.lock").open("rb") as file:
         packages = tomllib.load(file).get("package")
+    check_lock(version, packages)
+    return version
+
+
+def check_lock(version, packages):
     if not isinstance(packages, list) or not all(isinstance(p, dict) for p in packages):
         raise ValueError("invalid Cargo.lock package list")
     local = [p for p in packages if p.get("name") == "wayvex" and "source" not in p]
     if len(local) != 1 or local[0].get("version") != version:
         raise ValueError("Cargo.lock must contain one matching local wayvex version")
-    return version
 
 
 def git(root, *args):
