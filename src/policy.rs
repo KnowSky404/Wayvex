@@ -1,7 +1,9 @@
 use crate::config::{Candidate, Graph, Health, Target};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy)]
+/// Descriptive outcome of an offline decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Direct,
     Reject,
@@ -25,6 +27,8 @@ impl Choice<'_> {
     }
 }
 
+/// One group or candidate visited in the recorded selection order.
+#[derive(Debug, Eq, PartialEq)]
 pub enum Visit {
     Group,
     Candidate {
@@ -38,9 +42,11 @@ pub struct Policy<'a> {
     order: Vec<&'a str>,
 }
 
-pub struct Runtime<'a> {
-    policy: &'a Policy<'a>,
-    last: Option<(u64, Health)>,
+// The temporary compiler can be dropped while a view still borrows its graph.
+// A document lends its samples. A stream of revisions can still transfer ownership.
+pub struct Runtime<'p, 'a, H> {
+    policy: &'p Policy<'a>,
+    last: Option<(u64, H)>,
 }
 
 pub struct Snapshot<'a> {
@@ -98,7 +104,7 @@ impl<'a> Policy<'a> {
         Ok(Self { graph, order })
     }
 
-    pub fn runtime(&self) -> Runtime<'_> {
+    pub fn runtime<H: Borrow<Health>>(&self) -> Runtime<'_, 'a, H> {
         Runtime {
             policy: self,
             last: None,
@@ -106,24 +112,26 @@ impl<'a> Policy<'a> {
     }
 }
 
-impl<'a> Runtime<'a> {
+impl<'a, H: Borrow<Health>> Runtime<'_, 'a, H> {
     /// Take one clock reading in the sample time domain. Only the latest
     /// accepted input is retained, never an earlier decision or winner.
     pub fn capture(
         &mut self,
-        health: Health,
+        input: H,
         clock: impl FnOnce() -> u64,
     ) -> Result<Snapshot<'a>, String> {
         let now = clock();
+        let health = input.borrow();
         if health.revision == 0 {
             return Err("invalid health revision".into());
         }
         if let Some((last_time, last)) = &self.last {
+            let last = last.borrow();
             if now < *last_time {
                 return Err("evaluation time moved backwards".into());
             }
             if health.revision < last.revision
-                || (health.revision == last.revision && health != *last)
+                || (health.revision == last.revision && health != last)
             {
                 return Err("invalid health revision".into());
             }
@@ -137,8 +145,8 @@ impl<'a> Runtime<'a> {
             }
         }
         // A valid update remains authoritative even if its default is down.
-        let (_, health) = self.last.insert((now, health));
-        Snapshot::evaluate(self.policy, health, now)
+        let (_, health) = self.last.insert((now, input));
+        Snapshot::evaluate(self.policy, (*health).borrow(), now)
     }
 }
 
@@ -189,6 +197,14 @@ impl<'a> Snapshot<'a> {
             ));
         }
         Ok(Self { graph, choices })
+    }
+
+    pub fn rule_count(&self) -> usize {
+        self.graph.rules.len()
+    }
+
+    pub fn group_count(&self) -> usize {
+        self.graph.groups.len()
     }
 
     pub fn explain(&self, target: &Target) -> Decision<'_> {
