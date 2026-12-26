@@ -193,6 +193,20 @@ querying its view. A failed replacement preserves the previous configuration.
 Existing handles continue to describe their original input even after a
 successful replacement. Drop old handles when finished to release that memory.
 
+### Compare staged generations
+
+For explicit activation use [`wayvex::generation`](src/generation.rs).
+Create a `Generations` owner, keep its active handle, then stage a second
+configuration against that handle. Compare the two before calling
+`activate` or `discard` with the same handles. Generation numbers are
+local to each owner. Retained handles remain usable after either operation.
+
+Each [scenario](docs/specs/generations.md) supplies one target, time and
+complete observation set for both policies. Omitted routes have no sample.
+Supply only shared route IDs and omit latency when either input is v1.
+The result contains only changed decisions in input order. A failed batch
+returns no partial results and never changes active or staged data.
+
 ## Release checks
 
 Run `wayvex --version` to read the package version compiled into the binary.

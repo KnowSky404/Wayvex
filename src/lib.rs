@@ -16,6 +16,7 @@
 mod config;
 #[cfg(test)]
 mod fixture;
+pub mod generation;
 pub mod import;
 mod lint;
 mod matcher;
