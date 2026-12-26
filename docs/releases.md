@@ -187,6 +187,29 @@ The reporter writes one deterministic JSON line to stdout.
 The reporter uses the candidate helper's read-only Git invocation. It
 does not fetch, build, write Git state, verify approval or change any gate.
 
+### Recheck a saved local report
+
+To detect changed inputs or a contradictory machine label, use the
+[optional comparison](specs/build-recheck.md) from the same trusted
+checkout. Supply the expected labels independently and keep the original
+canonical report intact outside the checkout.
+
+```sh
+python3 -B scripts/test_recheck_build.py
+python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.1.0 < saved.json
+```
+
+Exit 0 means the local report still matches byte for byte. The version
+label must match the committed manifest and lock. This mode checks the
+ELF64 little-endian header machine for `x86_64-unknown-linux-gnu` or
+`aarch64-unknown-linux-gnu` in the same stream it hashes. Limits are
+4096 bytes for the report and 256 MiB for the file. The extra
+`comparison` object records the machine number and committed version.
+It keeps artifact version, target ABI, signature and approval unverified.
+Headers can be forged. A match cannot establish build provenance or
+platform support. Retain all separate checks above. On any failure or
+concurrent change, stop and investigate before replacing evidence.
+
 This release-only adoption follows
 [Manifest workflow §6](https://github.com/KnowSky404/Manifest/blob/b6a1fd6f8857e8bfa564b4e92aa69079eebafa51/docs/AI_NATIVE_DEVELOPMENT_WORKFLOW.md#6-candidate-and-release-management)
 and the [initialization standard](https://github.com/KnowSky404/Manifest/blob/b6a1fd6f8857e8bfa564b4e92aa69079eebafa51/docs/PROJECT_INITIALIZATION.md)
