@@ -23,8 +23,8 @@ pub(crate) struct Coverage {
     pub(crate) later: usize,
 }
 
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) enum Severity {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Severity {
     Error,
     Warning,
 }

@@ -1,4 +1,4 @@
-//! Offline evaluation of Wayvex v1 snapshots.
+//! Offline evaluation of Wayvex snapshots. See [`import`] for versioned imports.
 //!
 //! Parse once, validate the whole graph, then reuse the immutable view.
 //!
@@ -16,13 +16,10 @@
 mod config;
 #[cfg(test)]
 mod fixture;
-#[cfg(test)]
+pub mod import;
 mod lint;
-// Keep the new predicates private until the versioned import path is integrated.
-#[cfg(test)]
 mod matcher;
 mod policy;
-#[cfg(test)]
 mod strategy;
 #[cfg(test)]
 mod vless_header;

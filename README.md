@@ -181,6 +181,18 @@ are redacted by default. Use public IDs and bound lazy trace consumption.
 See the [tested example](src/lib.rs) and [phase 2 contract](docs/specs/offline-core.md).
 The fixture parser and request codec remain private test modules.
 
+### Replace an offline configuration
+
+Use [`wayvex::import`](src/import.rs) to validate up to 1 MiB of v1 or
+[v2 input](docs/specs/versioned-import.md) in memory. V2 adds suffix and
+CIDR matching, explicit member selection, synthetic latency and structural
+warnings. The CLI and `Document` still accept v1 only.
+
+Create a `Store` from an `Imported` value. Keep an active handle while
+querying its view. A failed replacement preserves the previous configuration.
+Existing handles continue to describe their original input even after a
+successful replacement. Drop old handles when finished to release that memory.
+
 ## Release checks
 
 Run `wayvex --version` to read the package version compiled into the binary.

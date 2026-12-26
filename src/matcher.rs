@@ -54,6 +54,24 @@ impl Matcher {
         }
     }
 
+    /// An exact rule covers this predicate only if its single target is
+    /// the entire matching set. Even the shortest sublabel needs two bytes.
+    pub(crate) fn singleton_matches(&self, target: &Target) -> bool {
+        let singleton = match &self.0 {
+            Kind::Suffix(name) => name.len() > 251,
+            Kind::Cidr {
+                network: IpAddr::V4(_),
+                prefix,
+            } => *prefix == 32,
+            Kind::Cidr {
+                network: IpAddr::V6(_),
+                prefix,
+            } => *prefix == 128,
+        };
+        singleton && self.matches(target)
+    }
+
+    #[cfg(test)]
     /// Preserve declaration order even when a later rule is more specific.
     pub(crate) fn first_match(rules: &[Self], target: &Target) -> Option<usize> {
         rules.iter().position(|rule| rule.matches(target))
