@@ -156,7 +156,8 @@ default safe
 
 ## Architecture
 
-One Cargo package keeps file access and CLI output in `src/main.rs`.
+One Cargo package provides the `wayvex` library and CLI. File access and
+CLI output stay in `src/main.rs`.
 The `config` module separates the static graph from the synthetic samples.
 The `policy` module validates the graph once. A runtime can reuse that
 graph across [health snapshots](docs/specs/health-snapshots.md). Each capture
@@ -167,6 +168,18 @@ The v1 CLI supplies revision 1 and the header's evaluation time on each run.
 Revisions are internal. Neither module reads the system clock. Linux
 executable tests cover both commands. Version 1 has no transports, live
 probes or provider integrations.
+
+### Reuse the offline library
+
+From another Rust target, parse a v1 string with `wayvex::Document::parse`,
+then call `document.snapshot()` to validate the graph and availability.
+Reuse that view with `snapshot.explain(&target)` for each
+`wayvex::Target::parse("host", "office.example")` or IP query. Parsing
+alone does not validate references or the default. Configuration errors
+are redacted by default. Use public IDs and bound lazy trace consumption.
+
+See the [tested example](src/lib.rs) and [phase 2 contract](docs/specs/offline-core.md).
+The fixture parser and request codec remain private test modules.
 
 ## Release checks
 

@@ -11,10 +11,11 @@ identity, transport and lifecycle behavior remains proposed.
 
 Require independent local and remote code and security approval of this
 scope and merge it before coding. Limit implementation to a private
-`#[cfg(test)]` module registered in `src/main.rs`, with dependency-free
-Rust and synthetic in-memory inputs. No CLI or runtime entry point,
-files, sockets, DNS, context, resolver or connector calls, secret material,
-authentication, TLS, handshake, codec integration or release changes.
+`#[cfg(test)]` module registered in `src/lib.rs` under [B01](offline-core.md),
+with dependency-free Rust and synthetic in-memory inputs. No CLI or
+runtime entry point, files, sockets, DNS, context, resolver or connector
+calls, secret material, authentication, TLS, handshake, codec integration
+or release changes.
 Keep the existing policy engine and request codec unchanged.
 
 - **F1** Parse the [bounded input](#one-bounded-input) into typed fields.

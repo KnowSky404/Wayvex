@@ -17,6 +17,12 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   allowed files. One concurrent writer per file across worktrees. Pause
   dependents on contract changes. Review handoffs, integrate in order
   and verify each ID on the combined result.
+- [Phase 2](docs/specs/offline-core.md) permits general offline policy
+  features B01–B06 in one package with library and CLI targets. Preserve
+  v1 behavior and use synthetic inputs only. Keep file access in the CLI,
+  the library free of I/O and both protocol exceptions private to tests.
+  This scope grants no dependencies, network access, protocol integration
+  or release authority. All Alpha gates remain in force.
 - Keep Wayvex independent of Ordo. Existing commands, their fixtures and
   default checks remain offline and synthetic. The only protocol exception is
   the TCP outbound profile in [the alpha spec](docs/specs/alpha-runtime.md).

@@ -1,12 +1,3 @@
-mod config;
-#[cfg(test)]
-mod fixture;
-mod policy;
-#[cfg(test)]
-mod vless_header;
-
-use config::Target;
-use policy::{Action, Policy, Visit};
 use std::{
     env,
     ffi::OsString,
@@ -15,6 +6,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
+use wayvex::{Action, Document, ErrorMode, Target, Visit};
 
 const HELP: &str = "Wayvex — offline policy evaluation
 
@@ -140,30 +132,19 @@ fn run(args: &[OsString]) -> Result<u8, String> {
     };
     let input =
         read_config(file.as_ref(), limit).map_err(|e| format!("cannot read configuration: {e}"))?;
-    // Legacy validation errors can contain raw reference tokens.
-    let config_error = |error: String| {
-        if mode != Mode::Plain {
-            "invalid configuration".to_owned()
-        } else {
-            error
-        }
+    let errors = match mode {
+        Mode::Plain => ErrorMode::Legacy,
+        Mode::Diagnostics => ErrorMode::Header,
+        Mode::Summary | Mode::Trace => ErrorMode::Redacted,
     };
-    let config = if mode == Mode::Diagnostics {
-        config::parse_with_diagnostics(&input)?
-    } else {
-        config::parse(&input).map_err(config_error)?
-    };
-    let policy = Policy::compile(&config.graph).map_err(config_error)?;
-    let snapshot = policy
-        .runtime()
-        .capture(config.health, || config.now)
-        .map_err(config_error)?;
+    let document = Document::parse_with_errors(&input, errors)?;
+    let snapshot = document.snapshot()?;
     let Some(target) = target else {
         if mode == Mode::Summary {
             println!(
                 "rules={} groups={}",
-                config.graph.rules.len(),
-                config.graph.groups.len()
+                snapshot.rule_count(),
+                snapshot.group_count()
             );
         } else {
             println!("valid");
@@ -171,21 +152,23 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         return Ok(0);
     };
     let decision = snapshot.explain(&target);
-    let (action, code) = match decision.action {
+    let (action, code) = match decision.action() {
         Action::Direct => ("direct", 0),
         Action::Reject => ("reject", 0),
         Action::Route => ("route", 0),
         Action::Unavailable => ("unavailable", 4),
     };
-    let rule = decision.rule.unwrap_or("-");
-    let source = if decision.rule.is_some() {
+    let rule = decision.rule().unwrap_or("-");
+    let source = if decision.rule().is_some() {
         "first-match"
     } else {
         "default"
     };
     println!(
         "rule={rule} group={} candidate={} action={action} reason={source}/{}",
-        decision.group, decision.candidate, decision.reason
+        decision.group(),
+        decision.candidate(),
+        decision.reason()
     );
     if mode == Mode::Trace {
         print_trace(rule, source, decision.trace());
