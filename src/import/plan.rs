@@ -1,0 +1,386 @@
+//! Compile validated choices once, visiting each membership edge iteratively.
+
+use super::syntax::{Body, Candidate, Item, Mode, Predicate, Row};
+use super::{Diagnostic, ErrorKind, ImportError, Outcome, Severity};
+use crate::{Action, Target, lint, strategy};
+use ErrorKind::InvalidGraph;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+impl Predicate {
+    fn matches(&self, target: &Target) -> bool {
+        match self {
+            Self::Exact(exact) => exact.0 == target.0,
+            Self::Pattern(pattern) => pattern.matches(target),
+        }
+    }
+
+    fn covers(&self, later: &Self) -> bool {
+        match (self, later) {
+            (_, Self::Exact(target)) => self.matches(target),
+            (Self::Pattern(a), Self::Pattern(b)) => a.covers(b),
+            (Self::Exact(target), Self::Pattern(pattern)) => pattern.singleton_matches(target),
+        }
+    }
+}
+
+impl Row<'_> {
+    fn declaration(&self) -> lint::Declaration<'_> {
+        use lint::Kind;
+        let kind = match &self.item {
+            Item::Candidate { id, .. } => Kind::Candidate { id },
+            Item::Group { id, members, .. } => Kind::Group { id, members },
+            Item::Rule { id, group, .. } => Kind::Rule { id, group },
+            Item::Default { group } => Kind::Default { group },
+        };
+        lint::Declaration {
+            line: self.line,
+            kind,
+        }
+    }
+}
+
+struct Rule {
+    row: usize,
+    predicate: Predicate,
+    group: usize,
+}
+
+fn proofs(
+    rows: &[Row<'_>],
+    mut covers: impl FnMut(&Predicate, &Predicate) -> bool,
+) -> Vec<lint::Coverage> {
+    // Never materialize all pairs. Indices include non-rule declarations.
+    let mut witnesses = Vec::new();
+    let mut earlier = Vec::new();
+    for (later, row) in rows.iter().enumerate() {
+        let Item::Rule { predicate, .. } = &row.item else {
+            continue;
+        };
+        if let Some(&(first, _)) = earlier.iter().find(|&&(_, prev)| covers(prev, predicate)) {
+            witnesses.push(lint::Coverage {
+                earlier: first,
+                later,
+            });
+        }
+        earlier.push((later, predicate));
+    }
+    witnesses
+}
+
+#[derive(Clone)]
+struct Choice {
+    candidate: Option<usize>,
+    action: Action,
+    reason: &'static str,
+    latency: Option<u64>,
+    examined: Range<usize>,
+}
+
+impl Choice {
+    fn available(&self) -> bool {
+        self.action != Action::Unavailable
+    }
+
+    fn leaf(id: usize, value: &Candidate, now: u64, max_age: u64) -> Result<Self, ErrorKind> {
+        let (action, reason, latency) = match value {
+            Candidate::Direct => (Action::Direct, "explicit-direct", None),
+            Candidate::Reject => (Action::Reject, "explicit-reject", None),
+            Candidate::Route(None) => (Action::Unavailable, "missing", None),
+            Candidate::Route(Some(sample)) => {
+                let age = now.checked_sub(sample.at).ok_or(InvalidGraph)?;
+                if age > max_age {
+                    (Action::Unavailable, "stale", sample.latency)
+                } else if !sample.up {
+                    (Action::Unavailable, "down", sample.latency)
+                } else {
+                    (Action::Route, "fresh-up", sample.latency)
+                }
+            }
+        };
+        Ok(Self {
+            candidate: Some(id),
+            action,
+            reason,
+            latency,
+            examined: 0..0,
+        })
+    }
+}
+
+fn select(mode: Mode<'_>, members: &[&str], children: &[&Choice]) -> Result<Choice, ErrorKind> {
+    let (index, examined) = match mode {
+        Mode::First => match children.iter().position(|child| child.available()) {
+            Some(i) => (i, 0..i + 1),
+            None => (0, 0..children.len()),
+        },
+        Mode::Explicit(_) | Mode::Latency => {
+            let strategy = match mode {
+                Mode::Explicit(id) => strategy::Strategy::Explicit(id),
+                _ => strategy::Strategy::MinLatency,
+            };
+            let inputs: Vec<_> = members
+                .iter()
+                .zip(children)
+                .map(|(id, child)| strategy::Member {
+                    id,
+                    available: child.available(),
+                    latency_ms: child.latency,
+                })
+                .collect();
+            let selected = strategy::choose(strategy, &inputs).map_err(|_| InvalidGraph)?;
+            match selected.winner {
+                Some(i) => (i, selected.examined),
+                None if matches!(mode, Mode::Explicit(_)) => {
+                    // An unavailable selection propagates its own failure only.
+                    (selected.examined.start, selected.examined)
+                }
+                None => {
+                    return Ok(Choice {
+                        candidate: None,
+                        action: Action::Unavailable,
+                        reason: "no-eligible-latency",
+                        latency: None,
+                        examined: selected.examined,
+                    });
+                }
+            }
+        }
+    };
+    let mut child = children[index].clone();
+    child.examined = examined;
+    Ok(child)
+}
+
+// Resolve forward references only after B04 has rejected ambiguous declarations.
+fn evaluate(
+    body: &Body<'_>,
+    ids: &BTreeMap<&str, usize>,
+) -> Result<Vec<Option<Choice>>, ErrorKind> {
+    let mut choices = vec![None; body.rows.len()];
+    let mut pending = vec![0; body.rows.len()];
+    let mut parents = vec![Vec::new(); body.rows.len()];
+    let mut ready = Vec::new();
+    for (index, row) in body.rows.iter().enumerate() {
+        match &row.item {
+            Item::Candidate { value, .. } => {
+                choices[index] = Some(Choice::leaf(index, value, body.now, body.max_age)?);
+                ready.push(index);
+            }
+            Item::Group { mode, members, .. } => {
+                if members.is_empty() {
+                    return Err(InvalidGraph);
+                }
+                let mut seen = BTreeSet::new();
+                for &member in members {
+                    let child = *ids.get(member).ok_or(InvalidGraph)?;
+                    if !seen.insert(child) {
+                        return Err(InvalidGraph);
+                    }
+                    if matches!(mode, Mode::Latency)
+                        && !matches!(
+                            body.rows[child].item,
+                            Item::Candidate {
+                                value: Candidate::Route(_),
+                                ..
+                            }
+                        )
+                    {
+                        return Err(InvalidGraph);
+                    }
+                    parents[child].push(index);
+                }
+                pending[index] = members.len();
+            }
+            _ => {}
+        }
+    }
+
+    while let Some(child) = ready.pop() {
+        for &parent in &parents[child] {
+            pending[parent] -= 1;
+            if pending[parent] != 0 {
+                continue;
+            }
+            let Item::Group { mode, members, .. } = &body.rows[parent].item else {
+                return Err(InvalidGraph);
+            };
+            let children = members
+                .iter()
+                .map(|id| choices[ids[id]].as_ref().ok_or(InvalidGraph))
+                .collect::<Result<Vec<_>, _>>()?;
+            choices[parent] = Some(select(*mode, members, &children)?);
+            ready.push(parent);
+        }
+    }
+    if pending.iter().any(|&n| n != 0) {
+        return Err(InvalidGraph);
+    }
+    Ok(choices)
+}
+
+pub(super) struct Plan {
+    names: Vec<String>,
+    choices: Vec<Option<Choice>>,
+    rules: Vec<Rule>,
+    default: usize,
+}
+
+impl Plan {
+    pub(super) fn compile(body: Body<'_>) -> Result<(Self, Vec<Diagnostic>), ImportError> {
+        let declarations: Vec<_> = body.rows.iter().map(Row::declaration).collect();
+        // The first pass establishes reference errors before semantic checks.
+        let errors: Vec<_> = lint::diagnose(&declarations, &[])
+            .into_iter()
+            .filter(|f| f.severity == Severity::Error)
+            .map(Diagnostic)
+            .collect();
+        if !errors.is_empty() {
+            return Err(ImportError {
+                kind: ErrorKind::InvalidReferences,
+                diagnostics: errors,
+            });
+        }
+
+        let mut ids = BTreeMap::new();
+        let mut names = Vec::with_capacity(body.rows.len());
+        let mut defaults = Vec::new();
+        for (index, row) in body.rows.iter().enumerate() {
+            let name = match row.item {
+                Item::Candidate { id, .. } | Item::Group { id, .. } => {
+                    if ids.insert(id, index).is_some() {
+                        return Err(ImportError::new(InvalidGraph));
+                    }
+                    id
+                }
+                Item::Rule { id, .. } => id,
+                Item::Default { group } => {
+                    defaults.push(group);
+                    group
+                }
+            };
+            names.push(name.to_owned());
+        }
+        let [group] = defaults.as_slice() else {
+            return Err(ImportError::new(InvalidGraph));
+        };
+        let default = ids[group];
+        let choices = evaluate(&body, &ids).map_err(ImportError::new)?;
+        if !choices[default].as_ref().is_some_and(Choice::available) {
+            return Err(ImportError::new(InvalidGraph));
+        }
+
+        let coverage = proofs(&body.rows, Predicate::covers);
+        let warnings = lint::diagnose(&declarations, &coverage)
+            .into_iter()
+            .map(Diagnostic)
+            .collect();
+
+        // Move the predicates used in the proof directly into the evaluator.
+        let mut rules = Vec::new();
+        for (index, row) in body.rows.into_iter().enumerate() {
+            if let Item::Rule {
+                predicate, group, ..
+            } = row.item
+            {
+                rules.push(Rule {
+                    row: index,
+                    predicate,
+                    group: ids[group],
+                });
+            }
+        }
+        Ok((
+            Self {
+                names,
+                choices,
+                rules,
+                default,
+            },
+            warnings,
+        ))
+    }
+
+    pub(super) fn explain(&self, target: &Target) -> Outcome<'_> {
+        let matched = self.rules.iter().find(|r| r.predicate.matches(target));
+        let group = matched.map_or(self.default, |r| r.group);
+        let choice = self.choices[group].as_ref().expect("validated group");
+        Outcome {
+            rule: matched.map(|r| self.names[r.row].as_str()),
+            group: &self.names[group],
+            candidate: choice.candidate.map(|i| self.names[i].as_str()),
+            action: choice.action,
+            reason: choice.reason,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import::syntax::parse;
+    use std::fmt::Write;
+
+    #[test]
+    fn coverage_cost_and_earliest_witness_are_bounded() {
+        for identical in [false, true] {
+            let mut input =
+                String::from("wayvex 2 0 0\ncandidate c reject\ngroup g first c\ndefault g\n");
+            for i in 0..512 {
+                let name = if identical { 0 } else { i };
+                writeln!(input, "rule r{i} host h{name}.example g").unwrap();
+            }
+            let body = parse(&input).unwrap();
+            let mut comparisons = 0;
+            let pairs = proofs(&body.rows, |a, b| {
+                comparisons += 1;
+                a.covers(b)
+            });
+            if identical {
+                assert_eq!(comparisons, 511);
+                assert_eq!(pairs.len(), 511);
+                assert!(
+                    pairs
+                        .iter()
+                        .enumerate()
+                        .all(|(i, p)| p.earlier == 3 && p.later == i + 4)
+                );
+            } else {
+                assert_eq!(comparisons, 130_816);
+                assert!(pairs.is_empty());
+            }
+            let (_, warnings) = Plan::compile(body).unwrap();
+            assert_eq!(warnings.len(), pairs.len());
+        }
+    }
+
+    #[test]
+    fn choices_retain_local_evidence_even_for_unavailable_children() {
+        let body = parse(
+            "wayvex 2 5 1
+candidate a route 1 down 0
+candidate b route 4 up
+candidate c reject
+group x explicit a c a
+group y latency a b
+group z first y x
+group safe first z c b
+rule failed host test.example z
+default safe",
+        )
+        .unwrap();
+        let (plan, _) = Plan::compile(body).unwrap();
+        let choice = |i: usize| plan.choices[i].as_ref().unwrap();
+        assert_eq!(choice(0).reason, "stale");
+        assert_eq!(choice(0).latency, Some(0));
+        assert_eq!(choice(3).examined, 1..2);
+        assert_eq!(choice(3).candidate, Some(0));
+        assert_eq!(choice(4).examined, 0..2);
+        assert_eq!(choice(5).examined, 0..2);
+        assert_eq!(choice(6).examined, 0..2);
+        let result = plan.explain(&Target::parse("host", "test.example").unwrap());
+        assert_eq!(result.action(), Action::Unavailable);
+        assert_eq!(result.candidate(), None);
+        assert_eq!(result.reason(), "no-eligible-latency");
+    }
+}
