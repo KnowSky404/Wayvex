@@ -217,3 +217,51 @@ fn incomplete_cleanup_or_wrong_terminal_priority_invalidates_the_report() {
         assert!(check(&events, &Report { exit, ..report() }).is_err());
     }
 }
+
+#[test]
+fn lease_pool_matches_independent_e1_checkpoints() {
+    use wayvex::lease::{Event as Change, Outcome, Phase, Pool, Stop as Trigger};
+
+    for failed in 1..=32 {
+        let events = trace(failed);
+        let expected = report();
+        check(&events, &expected).unwrap();
+        let mut pool = Pool::new();
+        let mut leases = std::collections::BTreeMap::new();
+        for observation in events {
+            let now = observation.ns;
+            match observation.kind {
+                Reserve(id) => {
+                    leases.insert(id, pool.admit(id.into(), now).unwrap());
+                }
+                Start(_) | Attempt(_) => {} // Outside the accounting model.
+                RefusedAndClosed(id) => {
+                    assert!(matches!(
+                        pool.admit(id.into(), now),
+                        Err(wayvex::lease::Error::Full)
+                    ));
+                    let actual = pool.snapshot();
+                    assert_eq!(actual.admitted, expected.at_refusal.reserved);
+                    assert_eq!(actual.refused, expected.at_refusal.refused);
+                    assert_eq!(actual.released, expected.at_refusal.releases);
+                    assert_eq!(u32::from(actual.peak), expected.at_refusal.peak);
+                }
+                Failed(id) => pool.apply(&leases[&id], Change::Fail, now).unwrap(),
+                Stop => pool.stop(Trigger::Explicit, now).unwrap(),
+                Cancelled(id) => assert_eq!(
+                    pool.phase(&leases[&id]),
+                    Ok(Phase::Cleaning(Outcome::Cancelled))
+                ),
+                Released(id) => pool.apply(&leases[&id], Change::Release, now).unwrap(),
+                Quiescent => {
+                    let actual = pool.snapshot();
+                    assert_eq!(actual.admitted, expected.final_counts.reserved);
+                    assert_eq!(actual.refused, expected.final_counts.refused);
+                    assert_eq!(actual.released, expected.final_counts.releases);
+                    assert_eq!(u32::from(actual.held), expected.live_permits);
+                    assert_eq!(actual.exit, Some(expected.exit));
+                }
+            }
+        }
+    }
+}
