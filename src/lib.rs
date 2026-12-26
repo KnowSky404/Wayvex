@@ -21,6 +21,8 @@ mod fixture;
 mod matcher;
 mod policy;
 #[cfg(test)]
+mod strategy;
+#[cfg(test)]
 mod vless_header;
 
 pub use policy::{Action, Visit};
