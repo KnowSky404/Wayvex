@@ -16,6 +16,9 @@
 mod config;
 #[cfg(test)]
 mod fixture;
+// Keep the new predicates private until the versioned import path is integrated.
+#[cfg(test)]
+mod matcher;
 mod policy;
 #[cfg(test)]
 mod vless_header;
