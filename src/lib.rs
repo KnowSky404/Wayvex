@@ -18,6 +18,7 @@ mod config;
 mod fixture;
 pub mod generation;
 pub mod import;
+pub mod lease;
 mod lint;
 mod matcher;
 mod policy;
