@@ -153,18 +153,14 @@ fn select(mode: Mode<'_>, members: &[&str], children: &[&Choice]) -> Result<Choi
 }
 
 // Resolve forward references only after B04 has rejected ambiguous declarations.
-fn evaluate(
-    body: &Body<'_>,
-    ids: &BTreeMap<&str, usize>,
-) -> Result<Vec<Option<Choice>>, ErrorKind> {
-    let mut choices = vec![None; body.rows.len()];
+fn evaluation_order(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Vec<usize>, ErrorKind> {
+    let mut order = Vec::with_capacity(body.rows.len());
     let mut pending = vec![0; body.rows.len()];
     let mut parents = vec![Vec::new(); body.rows.len()];
     let mut ready = Vec::new();
     for (index, row) in body.rows.iter().enumerate() {
         match &row.item {
-            Item::Candidate { value, .. } => {
-                choices[index] = Some(Choice::leaf(index, value, body.now, body.max_age)?);
+            Item::Candidate { .. } => {
                 ready.push(index);
             }
             Item::Group { mode, members, .. } => {
@@ -197,24 +193,58 @@ fn evaluate(
     }
 
     while let Some(child) = ready.pop() {
+        order.push(child);
         for &parent in &parents[child] {
             pending[parent] -= 1;
-            if pending[parent] != 0 {
-                continue;
+            if pending[parent] == 0 {
+                ready.push(parent);
             }
-            let Item::Group { mode, members, .. } = &body.rows[parent].item else {
-                return Err(InvalidGraph);
-            };
-            let children = members
-                .iter()
-                .map(|id| choices[ids[id]].as_ref().ok_or(InvalidGraph))
-                .collect::<Result<Vec<_>, _>>()?;
-            choices[parent] = Some(select(*mode, members, &children)?);
-            ready.push(parent);
         }
     }
     if pending.iter().any(|&n| n != 0) {
         return Err(InvalidGraph);
+    }
+    Ok(order)
+}
+
+// Ordinary imports read file observations. A scenario supplies a complete
+// replacement, including missing entries, without mutating the parsed body.
+fn evaluate(
+    body: &Body<'_>,
+    ids: &BTreeMap<&str, usize>,
+    order: &[usize],
+    now: u64,
+    samples: Option<&super::scenario::Samples<'_>>,
+) -> Result<Vec<Option<Choice>>, ErrorKind> {
+    let mut choices = vec![None; body.rows.len()];
+    for &index in order {
+        let choice = match &body.rows[index].item {
+            Item::Candidate { id, value } => {
+                let replacement;
+                let candidate = match (value, samples) {
+                    (Candidate::Route(_), Some(map)) => {
+                        replacement =
+                            Candidate::Route(map.get(id).map(|s| super::syntax::Sample {
+                                at: s.at,
+                                up: s.up,
+                                latency: s.latency_ms,
+                            }));
+                        &replacement
+                    }
+                    _ => value,
+                };
+                Choice::leaf(index, candidate, now, body.max_age)?
+            }
+            Item::Group { mode, members, .. } => {
+                let children = members
+                    .iter()
+                    .map(|id| choices[ids[id]].as_ref().ok_or(InvalidGraph))
+                    .collect::<Result<Vec<_>, _>>()?;
+                select(*mode, members, &children)?
+            }
+            _ => return Err(InvalidGraph),
+        };
+        choices[index] = Some(choice);
     }
     Ok(choices)
 }
@@ -265,7 +295,8 @@ impl Plan {
             return Err(ImportError::new(InvalidGraph));
         };
         let default = ids[group];
-        let choices = evaluate(&body, &ids).map_err(ImportError::new)?;
+        let order = evaluation_order(&body, &ids).map_err(ImportError::new)?;
+        let choices = evaluate(&body, &ids, &order, body.now, None).map_err(ImportError::new)?;
         if !choices[default].as_ref().is_some_and(Choice::available) {
             return Err(ImportError::new(InvalidGraph));
         }
@@ -302,9 +333,13 @@ impl Plan {
     }
 
     pub(super) fn explain(&self, target: &Target) -> Outcome<'_> {
+        self.explain_with(target, &self.choices)
+    }
+
+    fn explain_with(&self, target: &Target, choices: &[Option<Choice>]) -> Outcome<'_> {
         let matched = self.rules.iter().find(|r| r.predicate.matches(target));
         let group = matched.map_or(self.default, |r| r.group);
-        let choice = self.choices[group].as_ref().expect("validated group");
+        let choice = choices[group].as_ref().expect("validated group");
         Outcome {
             rule: matched.map(|r| self.names[r.row].as_str()),
             group: &self.names[group],
@@ -312,6 +347,61 @@ impl Plan {
             action: choice.action,
             reason: choice.reason,
         }
+    }
+}
+
+/// Reparse the retained v2 bytes once per side. Indices refer to the exact
+/// body used for the imported rule predicates, names and default.
+pub(super) struct ScenarioPlan<'a> {
+    plan: &'a Plan,
+    body: Body<'a>,
+    ids: BTreeMap<&'a str, usize>,
+    order: Vec<usize>,
+}
+
+impl<'a> ScenarioPlan<'a> {
+    pub(super) fn prepare(plan: &'a Plan, body: Body<'a>) -> Result<Self, ErrorKind> {
+        let ids = body
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| match row.item {
+                Item::Candidate { id, .. } | Item::Group { id, .. } => Some((id, index)),
+                _ => None,
+            })
+            .collect();
+        let order = evaluation_order(&body, &ids)?;
+        Ok(Self {
+            plan,
+            body,
+            ids,
+            order,
+        })
+    }
+
+    pub(super) fn is_route(&self, id: &str) -> bool {
+        self.ids.get(id).is_some_and(|&i| {
+            matches!(
+                self.body.rows[i].item,
+                Item::Candidate {
+                    value: Candidate::Route(_),
+                    ..
+                }
+            )
+        })
+    }
+
+    pub(super) fn explain(
+        &self,
+        target: &Target,
+        now: u64,
+        samples: &super::scenario::Samples<'_>,
+    ) -> Result<Option<Outcome<'_>>, ErrorKind> {
+        let choices = evaluate(&self.body, &self.ids, &self.order, now, Some(samples))?;
+        let fallback = choices[self.plan.default].as_ref().ok_or(InvalidGraph)?;
+        Ok(fallback
+            .available()
+            .then(|| self.plan.explain_with(target, &choices)))
     }
 }
 

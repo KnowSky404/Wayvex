@@ -17,6 +17,7 @@
 //! ```
 
 mod plan;
+mod scenario;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -99,7 +100,7 @@ enum Validated {
 
 /// An immutable validated input with its original bytes retained privately.
 pub struct Imported {
-    _source: Box<[u8]>,
+    source: Box<[u8]>,
     data: Validated,
     warnings: Vec<Diagnostic>,
 }
@@ -137,7 +138,7 @@ impl Imported {
             _ => return Err(ImportError::new(UnsupportedVersion)),
         };
         Ok(Self {
-            _source: bytes.into(),
+            source: bytes.into(),
             data,
             warnings,
         })

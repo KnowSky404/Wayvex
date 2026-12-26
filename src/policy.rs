@@ -42,6 +42,11 @@ pub struct Policy<'a> {
     order: Vec<&'a str>,
 }
 
+pub(crate) enum CaptureError {
+    Invalid(&'static str),
+    UnusableDefault(String),
+}
+
 // The temporary compiler can be dropped while a view still borrows its graph.
 // A document lends its samples. A stream of revisions can still transfer ownership.
 pub struct Runtime<'p, 'a, H> {
@@ -120,33 +125,47 @@ impl<'a, H: Borrow<Health>> Runtime<'_, 'a, H> {
         input: H,
         clock: impl FnOnce() -> u64,
     ) -> Result<Snapshot<'a>, String> {
+        self.capture_checked(input, clock).map_err(|e| match e {
+            CaptureError::Invalid(message) => message.into(),
+            CaptureError::UnusableDefault(message) => message,
+        })
+    }
+
+    // Preserve the v1 messages while letting offline comparison classify
+    // default loss without inspecting a formatted error.
+    pub(crate) fn capture_checked(
+        &mut self,
+        input: H,
+        clock: impl FnOnce() -> u64,
+    ) -> Result<Snapshot<'a>, CaptureError> {
         let now = clock();
         let health = input.borrow();
         if health.revision == 0 {
-            return Err("invalid health revision".into());
+            return Err(CaptureError::Invalid("invalid health revision"));
         }
         if let Some((last_time, last)) = &self.last {
             let last = last.borrow();
             if now < *last_time {
-                return Err("evaluation time moved backwards".into());
+                return Err(CaptureError::Invalid("evaluation time moved backwards"));
             }
             if health.revision < last.revision
                 || (health.revision == last.revision && health != last)
             {
-                return Err("invalid health revision".into());
+                return Err(CaptureError::Invalid("invalid health revision"));
             }
         }
         for (id, sample) in &health.samples {
             if !matches!(self.policy.graph.candidates.get(id), Some(Candidate::Route)) {
-                return Err("invalid health candidate".into());
+                return Err(CaptureError::Invalid("invalid health candidate"));
             }
             if sample.at > now {
-                return Err("future sample".into());
+                return Err(CaptureError::Invalid("future sample"));
             }
         }
         // A valid update remains authoritative even if its default is down.
         let (_, health) = self.last.insert((now, input));
         Snapshot::evaluate(self.policy, (*health).borrow(), now)
+            .map_err(CaptureError::UnusableDefault)
     }
 }
 
