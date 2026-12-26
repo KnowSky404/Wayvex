@@ -27,6 +27,9 @@ implement a response codec, run a peer or change the [provider gates](provider-b
 
 ## Static archive check
 
+The [offline consistency check](reference-archive.md) compares these pins
+while keeping the source-to-build evidence requirement open.
+
 The 16,754,078-byte [official ZIP](https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip)
 matched the published SHA-256 above. The check capped the download at
 24 MiB, allowed at most 32 entries and limited expanded data to 48 MiB
