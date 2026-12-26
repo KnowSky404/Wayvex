@@ -1,6 +1,6 @@
 # Phase 2 · Offline policy core
 
-Contract P2.2 frozen against main
+Contract P2.3 frozen against main
 `298965b8ba038adfb11cb19d1fc99d2ad09c85c53f757a7b7420dfffaa9a15b6`.
 B01 introduces a library target in the existing package. This supersedes
 the historical single-crate implementation detail for offline policy only.
@@ -13,7 +13,11 @@ B02–B06 are planned contracts. Their implementation belongs in later PRs.
 No dependencies, services, DNS, live probes, system routing, credentials,
 connectors or protocol integration. All inputs are caller-supplied, local
 and synthetic. Preserve the private test-only status of the fixture parser
-and request codec. [Alpha A01–A04](alpha-runtime.md#ordered-acceptance)
+and request codec. Register both under `#[cfg(test)]` in `src/lib.rs`
+alongside the private policy modules. Only the registration site changes
+for the [fixture prototype](fixture-input.md#offline-prototype). F1–F3
+remain binding, including byte parity for the unsupported `fixture`
+command. [Alpha A01–A04](alpha-runtime.md#ordered-acceptance)
 stay open. No provider, workflow, version or release change.
 
 | ID | Owner and writes | Contract and observable check |
@@ -21,7 +25,7 @@ stay open. No provider, workflow, version or release change.
 | B01.1 | Core lead · `src/lib.rs`, `src/policy.rs` | Expose only validated queries and immutable results. An external Rust test evaluates several targets against one snapshot and checks the recorded trace. |
 | B01.2 | CLI lead · `src/main.rs` | Keep arguments, file limits, decoding, output and status in the binary. Compare raw stdout, stderr and exit status against the pinned v1 executable for success, errors 2/3, rejection and unavailable 4. Retain existing goldens. |
 | B01.3 | API tests · `tests/core.rs` | Verify invalid grammar, invalid graph and unusable default fail before decisions. Check redaction and explicit legacy compatibility. |
-| B01.4 | Integration lead · `AGENTS.md`, this spec, README | Check the pinned frozen suite, release preflight and exact merge tree. Require independent code and security reviews. Roll back B01 as a unit before dependent merges. |
+| B01.4 | Integration lead · `AGENTS.md`, this spec, fixture registration note, README | Check the pinned frozen suite, release preflight and exact merge tree. Require independent code and security reviews. Roll back B01 as a unit before dependent merges. |
 
 ### Rust interface
 
