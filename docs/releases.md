@@ -13,14 +13,16 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
-## Initial Alpha candidate
+## Second Alpha candidate
 
-The proposed version 0.2.0-alpha.1 adds compatible functionality during
-initial development. It outranks 0.1.0 and precedes 0.2.0. The first
-candidate adds an opt-in TCP proxy build. The default offline build still
-has its original commands and v1 contract. Both manifests and all three
-local lock entries must agree. Both binaries belong to one release unit.
-There is no policy or configuration migration for offline users.
+The proposed 0.2.0-alpha.2 follows the published 0.2.0-alpha.1 and
+precedes 0.2.0. This compatible addition to the same prerelease line
+enables [explicit loopback DNS grants](specs/alpha2-dns.md) in the opt-in
+TCP proxy. Existing configurations need no migration. Local DNS stays
+disabled without grants. The offline commands and v1 contract are unchanged.
+Both manifests and all three local lock entries must agree. Both binaries
+belong to one release unit. To roll back, stop the proxy and restore the
+reviewed Alpha.1 binary and its matching configuration without DNS grants.
 
 For this candidate run the [package procedure](../proxy/PACKAGING.md) after
 the read-only preflight. The [Alpha scope and recovery guide](../proxy/ALPHA.md)
@@ -88,7 +90,7 @@ even when the source version has not changed. For example, this dry run
 uses the Alpha candidate version and creates no ref.
 
 ```sh
-python3 -B scripts/check_release.py --tag v0.2.0-alpha.1
+python3 -B scripts/check_release.py --tag v0.2.0-alpha.2
 ```
 
 - Use exactly `v<VERSION>` for Git tags. Only tags take the lowercase
@@ -179,7 +181,7 @@ or `target/release/wayvex` in the default native Cargo layout.
 
 ```sh
 python3 -B scripts/test_report_build.py
-python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.1
+python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.2
 ```
 
 The reporter writes one deterministic JSON line to stdout.
@@ -210,7 +212,7 @@ canonical report intact outside the checkout.
 
 ```sh
 python3 -B scripts/test_recheck_build.py
-python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.1 < saved.json
+python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.2 < saved.json
 ```
 
 Exit 0 means the local report still matches byte for byte. The version

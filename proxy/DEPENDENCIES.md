@@ -156,6 +156,21 @@ No reviewed record identified an affected selection. Coverage depends on
 published reports, version mappings and snapshot date. Recheck at the
 integrated release revision and on any dependency or build change.
 
+## Alpha.2 candidate advisory review
+
+On 2026-12-27 UTC the D5 review matched all 59 locked registry archives
+and cached index entries. None was marked yanked in that snapshot.
+The 36 non-withdrawn RustSec entries for these names at the revision
+above all matched patched or unaffected ranges, including domain 0.13.1.
+The 42 public GitHub repository feeds (including Rust and AWS-LC)
+returned the same 40 advisories as the Alpha.1 review. The separate
+dunce release feed remained empty. Published reports can be incomplete.
+Recheck these records on the integrated revision.
+
+The Linux build uses 38 registry packages. Check all 68 crate notice
+files and 13 Rust notices byte for byte, plus the MPL and 33 corresponding
+source entries, including manifests and lockfiles.
+
 ## Notices before distribution
 
 Keep Wayvex under MPL-2.0 and provide corresponding source information.
