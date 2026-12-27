@@ -197,6 +197,14 @@ impl Outlet {
 fn parse_outlet(line: &str) -> Option<(&str, Outlet)> {
     let (id, rest) = line.strip_prefix("outlet ")?.split_once(' ')?;
     let (kind, address) = rest.split_once(' ')?;
+    // Mixed is a configuration choice only. Collapse exactly one explicit
+    // member to a typed outlet before policy selection or any socket I/O.
+    let (kind, address) = if kind == "mixed" {
+        let (endpoint, member) = address.split_once(' ')?;
+        (member, endpoint)
+    } else {
+        (kind, address)
+    };
     let kind = match kind {
         "http" => Kind::Http,
         "socks5" => Kind::Socks5,
@@ -484,5 +492,25 @@ mod tests {
                 target: "[::1]:2".parse().unwrap()
             }
         );
+    }
+
+    #[test]
+    fn mixed_selects_the_same_typed_route_at_startup() {
+        for (kind, grant) in [
+            ("http", "origin.test:80"),
+            ("socks5", "origin.test:80 ::1"),
+            ("socks5h", "origin.test:80"),
+        ] {
+            let parse = |row: &str| {
+                let text = format!(
+                    "proxy 1\nlisten mixed [::1]:1\nallow {grant}\noutlet a {row}\ndefault via a"
+                );
+                Config::parse(&text, |_| None).unwrap().routes
+            };
+            assert_eq!(
+                parse(&format!("mixed [::1]:3 {kind}")),
+                parse(&format!("{kind} [::1]:3"))
+            );
+        }
     }
 }

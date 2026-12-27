@@ -1,7 +1,7 @@
 # Plaintext proxy listeners and outlets
 
-This build covers the [BAP1 plaintext listeners and BAP2 HTTP and SOCKS outlets](../docs/specs/alpha-runtime.md#ordered-acceptance).
-Mixed outlets, TLS and proxy authentication remain pending.
+This build covers the [BAP1 plaintext listeners and BAP2 upstream outlets](../docs/specs/alpha-runtime.md#ordered-acceptance).
+TLS and proxy authentication remain pending.
 Use only on a trusted, isolated host with synthetic data. Any local process
 able to reach this unauthenticated listener can access the allowed ports.
 Do not allow a sensitive service or an endpoint that can forward elsewhere.
@@ -108,6 +108,32 @@ two-byte port. A zero bound port is allowed. Bound addresses are never
 resolved or used as routing instructions. No client payload or HTTP request
 head is sent until success. Negotiation failure closes the hop and returns
 a local error without exposing upstream bytes or trying another outlet.
+
+## Mixed outlet
+
+A mixed outlet names one endpoint and selects exactly one protocol at
+startup. For example, use this configuration with an owned upstream that
+accepts both plaintext HTTP and SOCKS on port 18081.
+
+```text
+proxy 1
+listen mixed 127.0.0.1:1080
+allow 127.0.0.1:18080
+outlet chosen mixed 127.0.0.1:18081 socks5
+default via chosen
+```
+
+Here both HTTP and SOCKS clients reach the upstream using SOCKS5. The
+last token must be `http`, `socks5` or `socks5h`. The selected adapter's
+grant, pin and DNS rules apply unchanged. The listener's first byte
+only determines the inbound protocol. Wayvex never probes the upstream
+or switches protocols after a refusal.
+
+For policy selection, give each outlet a unique ID and use `policy FILE`
+instead of the fixed default. The startup snapshot selects the exact
+candidate for each permitted destination. A failed dial or handshake
+cannot select another group member. Nested outlets and member lists
+are invalid. Use `default direct` or a Direct policy decision for Direct.
 
 ## SOCKS5 listener
 

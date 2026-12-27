@@ -10,7 +10,8 @@ forwarding and CONNECT, SOCKS5 CONNECT and a mixed plaintext listener.
 The [Alpha runtime](docs/specs/alpha-runtime.md) currently dials only
 explicit loopback endpoints, either Direct or through one HTTP, SOCKS5 or
 SOCKS5h proxy. SOCKS5 uses local pins for names. HTTP and SOCKS5h outlets
-can receive explicitly delegated synthetic names.
+can receive explicitly delegated synthetic names. A mixed outlet selects
+one of these three protocols explicitly at startup.
 Use it only in an isolated, trusted test environment.
 
 ## Build and verify
