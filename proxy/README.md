@@ -47,9 +47,12 @@ commands and help retain their exact output.
 ## SOCKS5
 
 Both SOCKS spellings use the same [RFC 1928 CONNECT](https://www.rfc-editor.org/rfc/rfc1928.html#section-6)
-subset. Offer only method 0. Other offers, including lists mixing no-auth
-with authenticated methods, receive FF. In curl builds that also offer
-GSSAPI, use `--socks5-basic` without any credentials to offer only no-auth.
+subset. Under [method negotiation](https://www.rfc-editor.org/rfc/rfc1928.html#section-3),
+this trusted no-auth listener selects 00 whenever the complete offer
+includes it, even alongside GSSAPI or username/password. Method IDs
+advertise capabilities. No credentials are exchanged. An offer without
+00 receives FF. Clients requiring authentication must omit 00. A future
+listener requiring authentication must never fall back to no-auth.
 BIND and UDP return 07. Unsupported address types return 08. Policy denial
 returns 02. Success reports the actual local socket address and port of
 the established Direct connection. A setup timeout closes the stream.
@@ -115,7 +118,7 @@ cargo test --manifest-path proxy/Cargo.toml --frozen
 python3 -B proxy/loopback.py proxy/target/debug/wayvex
 ```
 
-Only the last command uses sockets. It requires Linux and Python 3.11+.
+Only the last command uses sockets. It requires Linux, Python 3.11+ and curl with SOCKS support.
 It creates its own IPv4 and IPv6 loopback endpoints and exercises the built CLI,
 including deadline expiry in real time. Offline tests cover IPv6 syntax,
 every head split, size limits, policy and the shared CLI goldens.

@@ -42,8 +42,8 @@ pub async fn receive(
         .read_exact(&mut methods[..count])
         .await
         .map_err(silent)?;
-    // Never select no-auth from an offer that includes credential methods.
-    if methods[..count] != [0] {
+    // This listener supports only no-auth. Inspect only the advertised bytes.
+    if !methods[..count].contains(&0) {
         return Err(vec![VERSION, 0xff]);
     }
     stream.write_all(&[VERSION, 0]).await.map_err(silent)?;
@@ -94,7 +94,7 @@ mod tests {
     async fn fragmented_name_and_coalesced_tail() {
         let (mut client, mut server) = tokio::io::duplex(1);
         let writer = async {
-            client.write_all(&[5, 1, 0]).await.unwrap();
+            client.write_all(&[5, 2, 1, 0]).await.unwrap();
             assert_eq!(client.read_u16().await.unwrap(), 0x0500);
             client.write_all(&[5, 1, 0, 3, 6]).await.unwrap();
             client.write_all(b"A.Test").await.unwrap();
@@ -116,8 +116,8 @@ mod tests {
             &[4, 1, 0][..],
             &[5],
             &[5, 2, 0],
-            &[5, 2, 0, 1],
-            &[5, 2, 2, 0],
+            &[5, 2, 1, 2],
+            &[5, 2, 2, 1],
         ] {
             let (mut client, mut server) = tokio::io::duplex(32);
             client.write_all(greeting).await.unwrap();

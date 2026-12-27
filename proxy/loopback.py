@@ -5,6 +5,7 @@ import ipaddress
 import os
 import pathlib
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -506,9 +507,45 @@ class Socks(Fixture):
         self.assertEqual(receive(peer), b"reverse")
         self.no_dial()
 
+    def test_mixed_offers_choose_only_advertised_no_auth(self):
+        self.start(mode="mixed")
+        for methods in (b"\x00\x01", b"\x02\x00", b"\x00\x02", b"\x00\x00",
+                        b"\x01" * 254 + b"\x00"):
+            with self.client() as client:
+                client.sendall(bytes([5, len(methods)]) + methods + self.request())
+                self.assertEqual(receive(client, 2), b"\x05\x00")
+                with self.check_success(client) as peer:
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(receive(peer), b"")
+        self.no_dial()
+
+    def test_default_curl_negotiation(self):
+        self.start(mode="mixed")
+        proxy = f"socks5h://127.0.0.1:{self.listen[1]}"
+        # No curl configuration, environment proxy settings or authentication flags.
+        with subprocess.Popen(
+            [shutil.which("curl") or "curl", "-q", "--silent", "--max-time", "4",
+             "--noproxy", "", "--proxy", proxy, f"http://{self.addr}/ping"],
+            env={}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as curl:
+            self.assertIn(self.target, select.select([self.target, curl.stderr], [], [], 5)[0])
+            with self.target.accept()[0] as peer:
+                peer.settimeout(3)
+                with peer.makefile("rb") as request:
+                    self.assertEqual(request.readline(), b"GET /ping HTTP/1.1\r\n")
+                    for _ in range(64):
+                        if request.readline(16384) == b"\r\n":
+                            break
+                    else:
+                        self.fail("incomplete curl request")
+                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong")
+            self.assertEqual(curl.communicate(timeout=5), (b"pong", b""))
+            self.assertEqual(curl.returncode, 0)
+        self.no_dial()
+
     def test_rejections(self):
         self.start(mode="socks5")
-        for methods in (b"", b"\x02", b"\x00\x02", b"\x00\x00", b"\xff" * 255):
+        for methods in (b"", b"\x01", b"\x02", b"\x01\x02", b"\xff" * 255):
             with self.client() as client:
                 client.sendall(bytes([5, len(methods)]) + methods)
                 self.assertEqual(receive(client), b"\x05\xff")
