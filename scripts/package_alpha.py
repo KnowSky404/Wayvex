@@ -149,7 +149,9 @@ def main():
     # Use a new target, extracted sources and HOME, with no inherited build flags.
     env = dict(PATH=f"{tool}/bin:/usr/bin:/bin", HOME=str(out), LC_ALL="C", TZ="UTC",
                CARGO_HOME=str(out / "cache"), SOURCE_DATE_EPOCH="0",
-               CFLAGS=f"-ffile-prefix-map={out}=/build -ffile-prefix-map={ROOT}=/src",
+               # GCC matches raw string prefixes. A sibling named "src-out"
+               # must never match the source directory named "src".
+               CFLAGS=f"-ffile-prefix-map={out}/=/build/ -ffile-prefix-map={ROOT}/=/src/",
                RUSTFLAGS=f"--remap-path-prefix={out}=/build --remap-path-prefix={ROOT}=/src "
                          f"--remap-path-prefix={tool}=/rust")
     rustc = subprocess.check_output(["rustc", "-vV"], text=True, env=env)

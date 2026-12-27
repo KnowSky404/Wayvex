@@ -23,12 +23,14 @@ contract. The default source build produces the offline binary. Only the
 opt-in binary at the archive root adds `serve FILE`.
 
 For a minimal test choose two unused loopback ports. In a separate
-terminal serve a fresh directory containing only a synthetic text file.
+terminal use Python 3.11+ to serve a fresh directory containing only a
+synthetic text file. Select HTTP/1.1 explicitly. The default HTTP/1.0
+response is rejected by the proxy.
 
 ```sh
 scratch=$(mktemp -d)
 printf 'Wayvex loopback OK\n' > "$scratch/check.txt"
-python3 -m http.server 18080 --bind 127.0.0.1 --directory "$scratch"
+python3 -m http.server 18080 --protocol HTTP/1.1 --bind 127.0.0.1 --directory "$scratch"
 ```
 
 Save the following as `proxy.conf` beside the archive binary.

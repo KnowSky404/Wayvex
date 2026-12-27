@@ -34,11 +34,10 @@ path of the prefetched Cargo home. From the repository root run
 ```sh
 set -eu
 work=$(mktemp -d)
-for side in first second
-do
-  git worktree add --detach "$work/$side" "${CANDIDATE:?}"
-  (cd "$work/$side" && python3 -B scripts/package_alpha.py "${CACHE:?}" "$work/$side-out")
-done
+git worktree add --detach "$work/first" "${CANDIDATE:?}"
+git worktree add --detach "$work/other" "$CANDIDATE"
+(cd "$work/first" && python3 -B scripts/package_alpha.py "${CACHE:?}" "$work/first-out")
+(cd "$work/other" && python3 -B scripts/package_alpha.py "${CACHE:?}" "$work/second-out")
 name=wayvex-0.2.0-alpha.1-x86_64-unknown-linux-gnu
 for file in target/release/wayvex offline/release/wayvex "$name.tar.gz"
 do
@@ -50,7 +49,9 @@ done
 Each invocation requires a new output directory. It copies only the
 sparse index and verified lock archives into a new Cargo home. It builds
 both targets with `--release --frozen` in a minimal environment. Rust
-and C map private build paths at compile time.
+and C map private build paths at compile time. The two layouts exercise
+both a shared filename prefix and unrelated sibling names because GCC
+matches raw string prefixes.
 
 In the proxy workspace Cargo 1.100.1 also hashes the absolute path of
 the parent dependency into both local crate identities. Different
