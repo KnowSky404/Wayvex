@@ -1,6 +1,7 @@
-# HTTP and SOCKS5 to Direct
+# HTTP and SOCKS5 to Direct or one HTTP proxy
 
-This build covers the plaintext listeners in [BAP1](../docs/specs/alpha-runtime.md#ordered-acceptance).
+This build covers the [BAP1 plaintext listeners and BAP2 HTTP outlet](../docs/specs/alpha-runtime.md#ordered-acceptance).
+SOCKS and mixed outlets, TLS and proxy authentication remain pending.
 Use only on a trusted, isolated host with synthetic data. Any local process
 able to reach this unauthenticated listener can access the allowed ports.
 Do not allow a sensitive service or an endpoint that can forward elsewhere.
@@ -33,16 +34,51 @@ zeroes, and one ASCII space between tokens. Do not list the listener.
 Replace the last line with `policy policy.wvx` to intersect the allowlist
 with a v1 snapshot. Paths are relative to the configuration directory unless
 absolute. Use trusted regular UTF-8 files up to 64 KiB each. At startup the
-proxy evaluates each allowed IP against the same snapshot. Only Direct
-survives. Reject, unavailable and unmapped routes deny without dialing.
-Restart to reload. There is no DNS, proxy discovery, or second attempt.
+proxy evaluates each allowed destination against the same snapshot.
+Direct selects the approved local endpoint. Route selects the outlet with
+the exact candidate ID. Reject, unavailable and unmapped routes deny without dialing.
+Restart to reload. There is no local DNS, proxy discovery, or second attempt.
 
 Wait for `proxy ready` on stderr. Choose `http`, `socks5`, `socks5h` or
 `mixed` in the listen line. Mixed peeks once without consuming the byte.
 0x05 selects SOCKS5 and an uppercase ASCII method initial selects HTTP.
 Anything else closes the connection. There is no TLS detection, protocol
-retry, upstream proxy, or system routing change. The existing offline
+retry or system routing change. The existing offline
 commands and help retain their exact output.
+
+## HTTP outlet
+
+Use an owned loopback fixture that independently restricts destinations.
+For example, configure the fixture on port 18081 to serve only the approved
+test origin on 18080. Keep its endpoint distinct from the listener and targets.
+
+```text
+proxy 1
+listen mixed 127.0.0.1:1080
+allow 127.0.0.1:18080
+outlet chosen http 127.0.0.1:18081
+default via chosen
+```
+
+Place outlets between grants and selection. Use unique case-sensitive IDs
+of 1–64 ASCII letters, digits, underscores or hyphens, excluding a lone hyphen.
+To select by policy, replace the last line with `policy policy.wvx` and
+use a v1 candidate such as `candidate chosen route 100 up`.
+
+For fixed `default via` only, an additional `allow origin.test:18080`
+delegates this exact synthetic name and port to the fixture for HTTP or
+SOCKS requests. Configure that fixture with an explicit local mapping.
+Wayvex sends the lowercase name without resolving it and cannot verify
+the upstream's chosen IP. Use numeric grants when local IP enforcement
+is required. A policy Route therefore accepts numeric targets only.
+Local SOCKS pins cannot be delegated. No automatic fallback occurs.
+
+For a tunnel Wayvex sends a fresh HTTP/1.1 CONNECT with only the approved
+authority and Host. A complete 2xx head is required within the shared setup
+deadline. Content-Length and Transfer-Encoding on success are ignored
+under RFC 9110 §9.3.6. Bytes following either head are relayed once after
+success. A malformed or unsuccessful CONNECT or a forward 407 fails locally
+without passing on the challenge, replaying the request or trying Direct.
 
 ## SOCKS5
 
@@ -55,7 +91,7 @@ advertise capabilities. No credentials are exchanged. An offer without
 listener requiring authentication must never fall back to no-auth.
 BIND and UDP return 07. Unsupported address types return 08. Policy denial
 returns 02. Success reports the actual local socket address and port of
-the established Direct connection. A setup timeout closes the stream.
+the connection to the origin or the HTTP proxy. A setup timeout closes the stream.
 
 Use numeric IPv4 or IPv6 destinations from the allowlist. For an owned
 synthetic domain, a SOCKS or mixed listener also accepts a separate entry
@@ -79,14 +115,14 @@ HTTP/1.1 exchange with exactly one matching Host. A client
 `Proxy-Authorization` field causes a 400 response before dialing,
 including on CONNECT. Heads are limited to
 16 KiB and 64 fields, with printable ASCII and CRLF. HTTP authorities
-remain numeric, even on a mixed listener.
+for Direct remain numeric, even on a mixed listener.
 
 - CONNECT requires an explicit port, no body framing, credentials or
-  upgrades. A successful dial opens a bidirectional tunnel.
+  upgrades. A successful Direct dial or confirmed upstream CONNECT opens a bidirectional tunnel.
 - GET and HEAD accept no body. POST requires one decimal Content-Length.
   Use an absolute HTTP URL such as `http://127.0.0.1:18080/test?x=1`.
-  An omitted port means 80. Wayvex sends only the path and query to the
-  allowed origin, regenerates Host, and sets Connection to close. Hop
+  An omitted port means 80. Wayvex sends the path and query to a Direct
+  origin or an absolute HTTP URL to the HTTP proxy, regenerates Host, and sets Connection to close. Hop
   fields are stripped in both directions. Origin Authorization is
   preserved on forward requests. Never use real secrets on this plaintext
   listener. No pipelining, Expect, request transfer coding or upgrades.

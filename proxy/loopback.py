@@ -625,5 +625,168 @@ class Socks(Fixture):
         self.no_dial()
 
 
+class HttpOutlet(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.proxy = self.enterContext(listen())
+        self.spare = self.enterContext(listen())
+
+    def route(self, allowed=None, policy=None, mapped=True):
+        conf = self.root / "proxy.conf"
+        host, port = self.proxy.getsockname()[:2]
+        endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+        rows = ["proxy 1", "listen mixed %s:%d" % self.listen, f"allow {allowed or self.addr}",
+                "outlet spare http %s:%d" % self.spare.getsockname()]
+        if mapped:
+            rows.append(f"outlet chosen http {endpoint}")
+        if policy:
+            (self.root / "p").write_text(
+                f"wayvex 1 100 10\ncandidate chosen {policy}\ncandidate spare route 100 up\n"
+                "group g chosen spare\ndefault g\n"
+            )
+            rows.append("policy p")
+        else:
+            rows.append("default via chosen")
+        conf.write_text("\n".join(rows))
+        self.launch(conf)
+
+    def upstream(self, expected):
+        peer = self.enterContext(self.proxy.accept()[0])
+        peer.settimeout(8)
+        self.assertEqual(receive(peer, len(expected)), expected)
+        return peer
+
+    def no_more(self):
+        self.assertFalse(select.select([self.target, self.proxy, self.spare], [], [], 0.1)[0])
+
+    def test_policy_post_through_owned_proxy(self):
+        self.route(policy="route 100 up")
+        client = self.client()
+        first = f"POST http://{self.addr}/a%2Fb?q=1 HTTP/1.1\r\nHost: {self.addr}\r\n".encode()
+        end = b"Authorization: synthetic\r\nContent-Length: 4\r\n"
+        client.sendall(first + b"Connection: Foo\r\nFoo: sensitive\r\n" + end + b"\r\ndataEXTRA")
+        peer = self.upstream(first + end + b"Connection: close\r\n\r\ndata")
+        self.assertFalse(select.select([peer], [], [], 0.05)[0])
+        with socket.create_connection(self.target.getsockname(), timeout=5) as origin:
+            service = self.enterContext(self.target.accept()[0])
+            service.settimeout(5)
+            request = first.replace(f"http://{self.addr}".encode(), b"") + end + b"\r\ndata"
+            origin.sendall(request)
+            self.assertEqual(receive(service, len(request)), request)
+            reply = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"
+            service.sendall(reply)
+            peer.sendall(receive(origin, len(reply)).replace(
+                b"200 OK\r\n", b"200 OK\r\nProxy-Authenticate: sensitive\r\n"))
+        self.assertEqual(receive(client), reply.replace(b"\r\n\r\n", b"\r\nConnection: close\r\n\r\n"))
+        self.no_more()
+
+    def test_complete_head_gate_and_half_close(self):
+        self.route()
+        client = self.client()
+        client.sendall(self.head + b"X: sensitive\r\n\r\nfirst")
+        peer = self.upstream(self.head + b"\r\n")
+        peer.sendall(b"HTTP/1.1 201 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 99\r\n\r")
+        self.assertFalse(select.select([client, peer], [], [], 0.1)[0])
+        peer.sendall(b"\n\xffserver")
+        self.assertEqual(receive(client, len(OK)+7), OK + b"\xffserver")
+        data = bytes(range(256)) * 32768
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(client.sendall, data)
+            time.sleep(0.05)
+            self.assertEqual(receive(peer, len(data)+5), b"first" + data)
+            pending.result()
+        client.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive(peer), b"")
+        peer.sendall(b"last")
+        peer.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive(client), b"last")
+        self.no_more()
+
+    def test_approved_remote_name_and_socks_gate(self):
+        self.route("origin.test:80")
+        for method in ("GET", "HEAD"):
+            client = self.client()
+            client.sendall(f"{method} http://ORIGIN.test?q HTTP/1.1\r\nHost: origin.test\r\n\r\n".encode())
+            peer = self.upstream(
+                f"{method} http://origin.test:80/?q HTTP/1.1\r\nHost: origin.test:80\r\nConnection: close\r\n\r\n".encode())
+            peer.sendall(b"HTTP/1.1 204 OK\r\n\r\n")
+            self.assertEqual(receive(client), b"HTTP/1.1 204 OK\r\nConnection: close\r\n\r\n")
+        for success in (True, False):
+            client = self.client()
+            client.sendall(b"\x05\x01\x00\x05\x01\x00\x03\x0bOrigin.test\x00\x50early")
+            self.assertEqual(receive(client, 2), b"\x05\x00")
+            peer = self.upstream(b"CONNECT origin.test:80 HTTP/1.1\r\nHost: origin.test:80\r\n\r\n")
+            self.assertFalse(select.select([peer, client], [], [], 0.05)[0])
+            if success:
+                peer.sendall(OK + b"opaque")
+                self.assertEqual(receive(client, 10)[:4], b"\x05\x00\x00\x01")
+                self.assertEqual(receive(client, 6), b"opaque")
+                self.assertEqual(receive(peer, 5), b"early")
+                client.close()
+                peer.close()
+            else:
+                peer.sendall(b"HTTP/1.1 407 sensitive\r\n\r\n")
+                self.assertEqual(receive(client, 10), b"\x05\x01\x00\x01" + bytes(6))
+                self.assertEqual(receive(peer), b"")
+        self.no_more()
+
+    def test_zero_dials(self):
+        self.route()
+        self.reject(self.head + b"Proxy-Authorization: sensitive\r\n\r\n", 400)
+        self.reject(self.head.replace(self.addr.encode(), b"other.test:1") + b"\r\n", 403)
+        self.no_more()
+        self.stop()
+        for policy, mapped in [("route 100 up", False), ("reject", True)]:
+            self.route(policy=policy, mapped=mapped)
+            self.reject(self.head + b"\r\n", 403)
+            self.no_more()
+            self.stop()
+
+    def test_fail_closed(self):
+        self.route()
+        for reply in (b"HTTP/1.1 407 sensitive\r\nProxy-Authenticate: sensitive\r\n\r\n",
+                      b"HTTP/1.1 302 sensitive\r\n\r\n", b"HTTP/1.1 100 Continue\r\n\r\n" + OK,
+                      b"HTTP/1.0 200 OK\r\n\r\n", b"HTTP/1.1 200\r\n\r\n",
+                      b"HTTP/1.1 200 OK\r\nUpgrade: x\r\n\r\n", b"HTTP/1.1 200 OK\n\n",
+                      OK[:-2] + b"X: x\r\n"*65 + b"\r\n", (OK[:-2] + b"X:").ljust(16384, b"a"),
+                      OK[:-1]):
+            client = self.client()
+            client.sendall(self.head + b"\r\nsensitive")
+            peer = self.upstream(self.head + b"\r\n")
+            peer.sendall(reply)
+            peer.shutdown(socket.SHUT_WR)
+            result = receive(client)
+            self.assertTrue(result.startswith(b"HTTP/1.1 502 "), result)
+            self.assertNotIn(b"sensitive", result)
+            self.assertEqual(receive(peer), b"")
+        self.no_more()
+
+    def test_forward_challenge_and_ipv6(self):
+        self.proxy = self.enterContext(listen("::1"))
+        self.target = self.enterContext(listen("::1"))
+        target = "[::1]:%d" % self.target.getsockname()[1]
+        self.route(target)
+        client = self.client()
+        request = f"GET http://{target}/ HTTP/1.1\r\nHost: {target}\r\n".encode()
+        client.sendall(request + b"\r\n")
+        peer = self.upstream(request + b"Connection: close\r\n\r\n")
+        peer.sendall(b"HTTP/1.1 407 Auth\r\nProxy-Authenticate: sensitive\r\n\r\nsensitive")
+        reply = receive(client)
+        self.assertTrue(reply.startswith(b"HTTP/1.1 502 "))
+        self.assertNotIn(b"sensitive", reply)
+        self.assertEqual(receive(peer), b"")
+        self.no_more()
+
+    def test_handshake_deadline(self):
+        self.route()
+        client = self.client()
+        client.sendall(self.head + b"\r\npayload")
+        peer = self.upstream(self.head + b"\r\n")
+        peer.sendall(OK[:-1])
+        self.assertTrue(receive(client).startswith(b"HTTP/1.1 504 "))
+        self.assertEqual(receive(peer), b"")
+        self.no_more()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

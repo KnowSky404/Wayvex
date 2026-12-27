@@ -5,7 +5,7 @@ mod offline;
 mod relay;
 mod socks;
 
-use config::{Config, Destination, Listener, Protocol};
+use config::{Config, Destination, Listener, Protocol, Route};
 use std::{env, io, path::Path, process::ExitCode, sync::Arc, time::Duration};
 use tokio::{
     io::AsyncWriteExt,
@@ -46,26 +46,37 @@ async fn establish(
     config: &Config,
     protocol: Protocol,
     until: Instant,
-) -> Result<(TcpStream, Exchange), Vec<u8>> {
+) -> Result<(TcpStream, Exchange, Vec<u8>), Vec<u8>> {
     let (requested, exchange) = match protocol {
-        Protocol::Http => {
-            let (addr, exchange) = http::receive(client)
-                .await
-                .map_err(|e| e.response().into_bytes())?;
-            (Destination::Address(addr), exchange)
-        }
+        Protocol::Http => http::receive(client)
+            .await
+            .map_err(|e| e.response().into_bytes())?,
         Protocol::Socks => (socks::receive(client).await?, Exchange::Tunnel(Vec::new())),
     };
-    let Some(&target) = config.direct.get(&requested) else {
+    let Some(&route) = config.routes.get(&requested).filter(|route| {
+        // Local name pins belong to the SOCKS listener, including in mixed mode.
+        !matches!(
+            (protocol, &requested, route),
+            (Protocol::Http, Destination::Name(..), Route::Direct(_))
+        )
+    }) else {
         return Err(match protocol {
             Protocol::Http => http::Error::Forbidden.response().into_bytes(),
             Protocol::Socks => socks::failure(2),
         });
     };
+    let forward_head = match &exchange {
+        Exchange::Forward(request) => Some(
+            request
+                .head(&requested, route)
+                .map_err(|e| e.response().into_bytes())?,
+        ),
+        Exchange::Tunnel(_) => None,
+    };
     if Instant::now() >= until {
         return Err(Vec::new());
     }
-    let peer = TcpStream::connect(target)
+    let mut peer = TcpStream::connect(route.endpoint())
         .await
         .map_err(|err| match protocol {
             Protocol::Http => http::Error::Gateway.response().into_bytes(),
@@ -76,7 +87,24 @@ async fn establish(
                 _ => 1,
             }),
         })?;
-    Ok((peer, exchange))
+    let peer_early = match (forward_head, route) {
+        (Some(head), _) => {
+            peer.write_all(&head)
+                .await
+                .map_err(|_| http::Error::Gateway.response().into_bytes())?;
+            Vec::new()
+        }
+        (None, Route::Direct(_)) => Vec::new(),
+        (None, Route::Http(_)) => {
+            http::connect(&mut peer, &requested)
+                .await
+                .map_err(|_| match protocol {
+                    Protocol::Http => http::Error::Gateway.response().into_bytes(),
+                    Protocol::Socks => socks::failure(1),
+                })?
+        }
+    };
+    Ok((peer, exchange, peer_early))
 }
 
 async fn session(
@@ -109,8 +137,8 @@ async fn session(
     }
     let socks_reply;
     let reply: &[u8] = match &result {
-        Ok((_, Exchange::Forward(_))) => &[],
-        Ok((peer, Exchange::Tunnel(_))) => match protocol {
+        Ok((_, Exchange::Forward(_), _)) => &[],
+        Ok((peer, Exchange::Tunnel(_), _)) => match protocol {
             Protocol::Http => http::OK,
             Protocol::Socks => {
                 let Ok(bound) = peer.local_addr() else {
@@ -129,13 +157,13 @@ async fn session(
         _ = sleep_until(until) => return,
         sent = client.write_all(reply) => if sent.is_err() { return; },
     }
-    let Ok((peer, exchange)) = result else {
+    let Ok((peer, exchange, peer_early)) = result else {
         return;
     };
     let idle = relay::Idle::new();
     let transfer = async {
         match exchange {
-            Exchange::Tunnel(early) => relay::tunnel(client, peer, early, &idle).await,
+            Exchange::Tunnel(early) => relay::tunnel(client, peer, early, peer_early, &idle).await,
             Exchange::Forward(request) => request.run(client, peer, &idle).await,
         }
     };

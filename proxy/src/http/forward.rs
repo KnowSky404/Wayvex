@@ -4,34 +4,31 @@ use super::{
     read_head,
 };
 use crate::{
-    config::authority,
+    config::{Destination, Route},
     relay::{BUFFER, Idle},
 };
-use std::{
-    io,
-    net::{Ipv4Addr, SocketAddr},
-};
+use std::io;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::TcpStream,
 };
 
 pub struct Forward {
-    head: Vec<u8>,
+    method: String,
+    path: String,
+    fields: Fields,
     early: Vec<u8>,
-    length: u64,
-    head_only: bool,
 }
 
-fn endpoint(value: &str) -> Option<SocketAddr> {
-    if value.ends_with(']') || value.parse::<Ipv4Addr>().is_ok() {
-        authority(&format!("{value}:80"))
+fn endpoint(value: &str) -> Option<Destination> {
+    if value.ends_with(']') || !value.contains(':') {
+        Destination::authority(&format!("{value}:80"))
     } else {
-        authority(value)
+        Destination::authority(value)
     }
 }
 
-fn origin_form(url: &str) -> Result<(SocketAddr, String), Error> {
+fn origin_form(url: &str) -> Result<(Destination, String), Error> {
     let (scheme, rest) = url.split_once("://").ok_or(Bad)?;
     if !scheme.eq_ignore_ascii_case("http") {
         return Err(Bad);
@@ -62,27 +59,38 @@ impl Forward {
     pub(super) fn parse(
         req: &httparse::Request<'_, '_>,
         early: Vec<u8>,
-    ) -> Result<(SocketAddr, Self), Error> {
+    ) -> Result<(Destination, Self), Error> {
         let method = req.method.ok_or(Bad)?;
         let (target, path) = origin_form(req.path.ok_or(Bad)?)?;
         let fields = Fields::parse(req.headers, Direction::Request)?;
         if req.version != Some(1)
-            || fields.host.as_deref().and_then(endpoint) != Some(target)
+            || fields.host.as_deref().and_then(endpoint).as_ref() != Some(&target)
             || fields.chunked
             || (method == "POST" && fields.length.is_none())
             || (method != "POST" && fields.length.unwrap_or(0) != 0)
         {
             return Err(Bad);
         }
-        let head = fields.render(format!("{method} {path} HTTP/1.1\r\nHost: {target}\r\n"))?;
         Ok((
             target,
             Self {
-                head,
+                method: method.to_owned(),
+                path,
+                fields,
                 early,
-                length: fields.length.unwrap_or(0),
-                head_only: method == "HEAD",
             },
+        ))
+    }
+
+    // Render only after route selection, still before opening the socket.
+    pub fn head(&self, target: &Destination, route: Route) -> Result<Vec<u8>, Error> {
+        let prefix = match route {
+            Route::Direct(_) => String::new(),
+            Route::Http(_) => format!("http://{target}"),
+        };
+        self.fields.render(format!(
+            "{} {prefix}{} HTTP/1.1\r\nHost: {target}\r\n",
+            self.method, self.path
         ))
     }
 
@@ -94,7 +102,6 @@ impl Forward {
     ) -> io::Result<()> {
         let (cr, mut cw) = client.split();
         let (mut pr, mut pw) = peer.split();
-        pw.write_all(&self.head).await?;
         let mut body = BufReader::with_capacity(BUFFER, self.early.as_slice().chain(cr));
         // A final response can arrive before the origin consumes a large POST.
         // Keep the partially read head when upload finishes first.
@@ -103,7 +110,7 @@ impl Forward {
             tokio::pin!(reply);
             tokio::select! {
                 reply = &mut reply => reply,
-                sent = stream(&mut body, &mut pw, Some(self.length), idle) => {
+                sent = stream(&mut body, &mut pw, Some(self.fields.length.unwrap_or(0)), idle) => {
                     if let Err(err) = sent {
                         let reason = match err.kind() {
                             io::ErrorKind::UnexpectedEof => Bad,
@@ -117,7 +124,7 @@ impl Forward {
             }
         };
         let Ok((head, framing, early)) = result.and_then(|(raw, early)| {
-            response(&raw, self.head_only).map(|(head, framing)| (head, framing, early))
+            response(&raw, self.method == "HEAD").map(|(head, framing)| (head, framing, early))
         }) else {
             return cw.write_all(Error::Gateway.response().as_bytes()).await;
         };
@@ -137,13 +144,7 @@ enum Body {
 
 fn response(raw: &[u8], head_only: bool) -> Result<(Vec<u8>, Body), Error> {
     let mut headers = [httparse::EMPTY_HEADER; 64];
-    let mut res = httparse::Response::new(&mut headers);
-    if res.parse(raw).map_err(|_| Bad)? != httparse::Status::Complete(raw.len())
-        || res.version != Some(1)
-        || raw.get(12) != Some(&b' ')
-    {
-        return Err(Bad);
-    }
+    let res = super::upstream::parse_response(raw, &mut headers)?;
     let code = res.code.ok_or(Bad)?;
     if !(200..=599).contains(&code) || code == 407 {
         return Err(Bad);
@@ -241,7 +242,7 @@ mod tests {
         ] {
             assert_eq!(
                 origin_form(url).ok(),
-                Some((addr.parse().unwrap(), path.to_owned()))
+                Some((Destination::Address(addr.parse().unwrap()), path.to_owned()))
             );
         }
         for host in [

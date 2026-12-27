@@ -1,10 +1,11 @@
 mod fields;
 mod forward;
+mod upstream;
 use crate::Exchange;
-use crate::config::authority;
+use crate::config::Destination;
 pub use forward::Forward;
-use std::net::SocketAddr;
 use tokio::io::{AsyncRead, AsyncReadExt};
+pub use upstream::connect;
 
 pub const OK: &[u8] = b"HTTP/1.1 200 Connection Established\r\n\r\n";
 pub enum Error {
@@ -32,12 +33,12 @@ impl Error {
 
 pub async fn receive(
     reader: &mut (impl AsyncRead + Unpin),
-) -> Result<(SocketAddr, Exchange), Error> {
+) -> Result<(Destination, Exchange), Error> {
     let (head, early) = read_head(reader).await?;
     parse(&head, early)
 }
 
-fn parse(head: &[u8], early: Vec<u8>) -> Result<(SocketAddr, Exchange), Error> {
+fn parse(head: &[u8], early: Vec<u8>) -> Result<(Destination, Exchange), Error> {
     use Error::*;
     let mut fields = [httparse::EMPTY_HEADER; 64];
     let mut request = httparse::Request::new(&mut fields);
@@ -62,7 +63,7 @@ fn parse(head: &[u8], early: Vec<u8>) -> Result<(SocketAddr, Exchange), Error> {
         }
         _ => return Err(Method),
     }
-    let target = request.path.and_then(authority).ok_or(Bad)?;
+    let target = request.path.and_then(Destination::authority).ok_or(Bad)?;
     if request.version != Some(1) {
         return Err(Bad);
     }
@@ -71,7 +72,7 @@ fn parse(head: &[u8], early: Vec<u8>) -> Result<(SocketAddr, Exchange), Error> {
         match field.name.to_ascii_lowercase().as_str() {
             "host" if host.is_none() => {
                 let value = std::str::from_utf8(field.value).map_err(|_| Bad)?;
-                host = Some(authority(value).ok_or(Bad)?);
+                host = Some(Destination::authority(value).ok_or(Bad)?);
             }
             "host" | "content-length" | "transfer-encoding" | "expect" | "upgrade" | "trailer"
             | "te" | "authorization" => return Err(Bad),
@@ -84,7 +85,7 @@ fn parse(head: &[u8], early: Vec<u8>) -> Result<(SocketAddr, Exchange), Error> {
             _ => (),
         }
     }
-    if host != Some(target) {
+    if host.as_ref() != Some(&target) {
         return Err(Bad);
     }
     Ok((target, Exchange::Tunnel(early)))
@@ -138,7 +139,7 @@ mod tests {
             let Ok((dest, Exchange::Tunnel(mut body))) = receive(&mut input).await else {
                 panic!("split {split}")
             };
-            assert_eq!(dest, "[::1]:123".parse().unwrap());
+            assert_eq!(dest, Destination::Address("[::1]:123".parse().unwrap()));
             input.read_to_end(&mut body).await.unwrap();
             assert_eq!(body, payload);
         }

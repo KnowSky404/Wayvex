@@ -70,11 +70,12 @@ pub async fn tunnel(
     mut client: TcpStream,
     mut peer: TcpStream,
     early: Vec<u8>,
+    peer_early: Vec<u8>,
     idle: &Idle,
 ) -> io::Result<()> {
     let (cr, cw) = client.split();
     let (pr, pw) = peer.split();
-    tokio::try_join!(pump(cr, pw, early, idle), pump(pr, cw, Vec::new(), idle))?;
+    tokio::try_join!(pump(cr, pw, early, idle), pump(pr, cw, peer_early, idle))?;
     Ok(())
 }
 
