@@ -1,16 +1,16 @@
-# Plaintext proxy listeners and outlets
+# TCP proxy listeners and outlets
 
-This build covers the [BAP1 plaintext listeners and BAP2 upstream outlets](../docs/specs/alpha-runtime.md#ordered-acceptance).
-TLS and proxy authentication remain pending.
+This build covers the [plaintext paths and the TLS part of BAP3](../docs/specs/alpha-runtime.md#ordered-acceptance).
+Proxy client authentication remains pending.
 Use only on a trusted, isolated host with synthetic data. Any local process
 able to reach this unauthenticated listener can access the allowed ports.
 Do not allow a sensitive service or an endpoint that can forward elsewhere.
-No encryption is added by this listener. Tunnel contents are opaque.
+Only HTTPS encrypts a proxy hop. Tunnel contents are opaque.
 
 ## Build and run
 
 From the repository root with the pinned Rust toolchain, prefetch the locked
-crates once. The separate workspace keeps the root build and CI usable with
+crates once. See the [native build requirements](DEPENDENCIES.md). The separate workspace keeps the root build and CI usable with
 an empty registry cache. Use separate target directories for the two binaries.
 
 ```sh
@@ -39,7 +39,7 @@ Direct selects the approved local endpoint. Route selects the outlet with
 the exact candidate ID. Reject, unavailable and unmapped routes deny without dialing.
 Restart to reload. There is no local DNS, proxy discovery, or second attempt.
 
-Wait for `proxy ready` on stderr. Choose `http`, `socks5`, `socks5h` or
+Wait for `proxy ready` on stderr. Choose `http`, `https`, `socks5`, `socks5h` or
 `mixed` in the listen line. Mixed peeks once without consuming the byte.
 0x05 selects SOCKS5 and an uppercase ASCII method initial selects HTTP.
 Anything else closes the connection. There is no TLS detection, protocol
@@ -70,7 +70,7 @@ delegates this exact synthetic name and port to the fixture for HTTP or
 SOCKS requests. Configure that fixture with an explicit local mapping.
 Wayvex sends the lowercase name without resolving it and cannot verify
 the upstream's chosen IP. Use numeric grants when local IP enforcement
-is required. Policy routes to HTTP or SOCKS5h therefore accept numeric targets only.
+is required. Policy routes to HTTP, HTTPS or SOCKS5h therefore accept numeric targets only.
 Local SOCKS pins cannot be delegated. No automatic fallback occurs.
 
 For a tunnel Wayvex sends a fresh HTTP/1.1 CONNECT with only the approved
@@ -79,6 +79,55 @@ deadline. Content-Length and Transfer-Encoding on success are ignored
 under RFC 9110 §9.3.6. Bytes following either head are relayed once after
 success. A malformed or unsuccessful CONNECT or a forward 407 fails locally
 without passing on the challenge, replaying the request or trying Direct.
+
+## HTTPS listener and outlet
+
+Each HTTPS hop uses TLS 1.3 and carries HTTP/1.1. Choose either hop
+independently or configure both. A client must verify the listener
+certificate against its own expected name and trust anchor. Wayvex
+verifies the upstream proxy. It never issues or substitutes a destination
+certificate. CONNECT carries the original bytes, including any destination
+TLS. A mixed row cannot select HTTPS.
+
+Example with two distinct proxy identities and a synthetic HTTP origin
+
+```text
+proxy 1
+listen https 127.0.0.1:1080 listener.key listener.der intermediate.der
+allow 127.0.0.1:18080
+outlet chosen https 127.0.0.1:18081 proxy.test pin=proxy.der root.der
+default via chosen
+```
+
+- After the listener address supply an unencrypted PKCS#8 DER key, its
+  matching DER certificate and any intermediates in leaf-first order.
+  Use 1–8 certificates, up to 64 KiB total including five bytes of
+  framing per certificate. On Linux the key must be a single-link file
+  owned by the process user with mode 0400 or 0600. The owner check
+  needs procfs. Other platforms reject this listener.
+- After the outlet address supply a separate expected DNS name or bare IP,
+  then `-` for ordinary chain verification or `pin=FILE` to additionally
+  require the exact leaf certificate. Finish with 1–8 explicit DER trust
+  anchors. Use only trusted test CA files. The name drives verification
+  and DNS SNI, never address resolution. An IP requires an IP SAN.
+  Wayvex uses the system clock for validity checks. There is no ambient
+  trust, CN fallback, optional verification, or network revocation lookup.
+- Use trusted directories and regular files up to 64 KiB each, one DER
+  object per file. No whitespace in paths, final symlinks or duplicate
+  certificates within a list. Relative paths start beside the config.
+  Check the entire config before binding, including unused outlets.
+  Limit HTTPS outlets to 128. Replace files and restart to rotate trust.
+- The listener accepts HTTP/1.1 clients that omit ALPN, including curl
+  8.14.1. An offered list must contain `http/1.1`. The upstream must
+  explicitly select `http/1.1`. No resumption, early data, protocol
+  probes or plaintext retry. A proxy TLS failure prevents forwarding.
+- The same five-second setup deadline covers both handshakes. TLS
+  writes are flushed before waiting on a peer. A clean tunnel half-close
+  sends `close_notify` on a TLS hop. Truncated TLS aborts the relay,
+  with a reset on an opposite TCP hop. For a close-delimited HTTPS
+  response Wayvex emits chunks and sends the final zero chunk only
+  after authenticated EOF. Length-delimited responses finish at the
+  HTTP message boundary.
 
 ## SOCKS5 and SOCKS5h outlets
 
@@ -208,9 +257,10 @@ cargo fmt --manifest-path proxy/Cargo.toml --all --check
 cargo clippy --manifest-path proxy/Cargo.toml --all-targets --frozen -- -D warnings
 cargo test --manifest-path proxy/Cargo.toml --frozen
 python3 -B proxy/loopback.py proxy/target/debug/wayvex
+python3 -B proxy/https_loopback.py proxy/target/debug/wayvex
 ```
 
-Only the last command uses sockets. It requires Linux, Python 3.11+,
+The two Python commands use owned loopback sockets. Use Linux, Python 3.11+,
 curl with SOCKS support and strace with permission to trace a child process.
 The DNS test observes only socket creation and connect calls in the synthetic
 proxy process. It verifies one TCP dial to the configured outlet and no
@@ -219,29 +269,8 @@ It creates its own IPv4 and IPv6 loopback endpoints and exercises the built CLI,
 including deadline expiry in real time. Offline tests cover IPv6 syntax,
 every head split, size limits, policy and the shared CLI goldens.
 
-## Dependency record
-
-Linux x86-64, Rust 1.100.1. [Cargo.toml](Cargo.toml) selects Tokio 1.55.0
-for a current-thread executor, TCP, signals, cancellation and timers, and
-httparse 1.10.1 for HTTP syntax. The Unix build directly uses the already
-locked libc 0.2.192 for nonblocking open. Configuration and policy paths
-must name regular files before and after opening. Wayvex owns the HTTP
-framing and relay. No TLS, crypto or peer engine is linked by this slice.
-The [lockfile](Cargo.lock) records crates.io sources and digests for all
-18 external packages including platform alternatives. Archive SHA-256
-values matched the lock. Use `cargo tree --manifest-path proxy/Cargo.toml --frozen -e features`
-to review the resolved graph. Linux uses system libc. Build scripts include
-httparse, libc, proc-macro2 and quote. Tokio macros run at compile time.
-
-Keep Wayvex under MPL-2.0. All locked crates offer MIT. Retain their
-copyright and permission notices, plus the Unicode-3.0 notice required by
-unicode-ident. Include all applicable notices and MPL source information
-before distribution. No artifact is approved for release.
-
-Against the [RustSec snapshot](https://github.com/RustSec/advisory-db/tree/3efcfee55d810116c8a14adfd04077b56cf006b0)
-on 2026-12-27, the matching non-withdrawn crate advisories for bytes,
-mio, socket2 and Tokio all included the selected versions in patched ranges.
-This comparison covers published records only. The proxy maintainer must
-recheck advisories, checksums, features and notices on updates and before
-release. Block affected builds, update the lock, rerun both workspaces and
-the isolated suite, and obtain independent review before integration.
+The HTTPS suite also needs curl with HTTPS proxy support, Python ssl
+with TLS 1.3 and the Python cryptography package. It generates temporary
+synthetic test CAs, chains and keys. No certificates or keys are checked
+in. See the [dependency and notice record](DEPENDENCIES.md) for the
+reviewed Linux build inputs and test versions.

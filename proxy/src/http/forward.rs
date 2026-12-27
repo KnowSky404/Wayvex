@@ -8,9 +8,8 @@ use crate::{
     relay::{BUFFER, Idle},
 };
 use std::io;
-use tokio::{
-    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    net::TcpStream,
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 };
 
 pub struct Forward {
@@ -86,7 +85,7 @@ impl Forward {
     pub fn head(&self, target: &Destination, route: Route) -> Result<Vec<u8>, Error> {
         let prefix = match route {
             Route::Direct(_) | Route::Socks5 { .. } | Route::Socks5h(_) => String::new(),
-            Route::Http(_) => format!("http://{target}"),
+            Route::Http(_) | Route::Https(..) => format!("http://{target}"),
         };
         self.fields.render(format!(
             "{} {prefix}{} HTTP/1.1\r\nHost: {target}\r\n",
@@ -96,12 +95,13 @@ impl Forward {
 
     pub async fn run(
         self,
-        mut client: TcpStream,
-        mut peer: TcpStream,
+        client: crate::Stream,
+        peer: crate::Stream,
         idle: &Idle,
     ) -> io::Result<()> {
-        let (cr, mut cw) = client.split();
-        let (mut pr, mut pw) = peer.split();
+        let tls_peer = peer.plain().is_none();
+        let (cr, mut cw) = tokio::io::split(client);
+        let (mut pr, mut pw) = tokio::io::split(peer);
         let mut body = BufReader::with_capacity(BUFFER, self.early.as_slice().chain(cr));
         // A final response can arrive before the origin consumes a large POST.
         // Keep the partially read head when upload finishes first.
@@ -117,39 +117,47 @@ impl Forward {
                             io::ErrorKind::TimedOut => return Err(err),
                             _ => Error::Gateway,
                         };
-                        return cw.write_all(reason.response().as_bytes()).await;
+                        cw.write_all(reason.response().as_bytes()).await?;
+                        return cw.shutdown().await;
                     }
                     reply.await
                 }
             }
         };
         let Ok((head, framing, early)) = result.and_then(|(raw, early)| {
-            response(&raw, self.method == "HEAD").map(|(head, framing)| (head, framing, early))
+            response(&raw, self.method == "HEAD", tls_peer)
+                .map(|(head, framing)| (head, framing, early))
         }) else {
-            return cw.write_all(Error::Gateway.response().as_bytes()).await;
+            cw.write_all(Error::Gateway.response().as_bytes()).await?;
+            return cw.shutdown().await;
         };
         cw.write_all(&head).await?;
+        cw.flush().await?;
         let mut input = BufReader::with_capacity(BUFFER, early.as_slice().chain(pr));
         match framing {
             Body::Stream(length) => stream(&mut input, &mut cw, length, idle).await,
+            Body::UntilNotify => until_notify(&mut input, &mut cw, idle).await,
             Body::Chunked => chunks(&mut input, &mut cw, idle).await,
-        }
+        }?;
+        cw.shutdown().await?;
+        pw.shutdown().await
     }
 }
 
 enum Body {
     Stream(Option<u64>),
     Chunked,
+    UntilNotify,
 }
 
-fn response(raw: &[u8], head_only: bool) -> Result<(Vec<u8>, Body), Error> {
+fn response(raw: &[u8], head_only: bool, tls_peer: bool) -> Result<(Vec<u8>, Body), Error> {
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let res = super::upstream::parse_response(raw, &mut headers)?;
     let code = res.code.ok_or(Bad)?;
     if !(200..=599).contains(&code) || code == 407 {
         return Err(Bad);
     }
-    let fields = Fields::parse(res.headers, Direction::Response)?;
+    let mut fields = Fields::parse(res.headers, Direction::Response)?;
     if fields.host.is_some()
         || (code == 204 && (fields.length.is_some() || fields.chunked))
         || (code == 205 && (fields.length.unwrap_or(0) != 0 || fields.chunked))
@@ -160,6 +168,9 @@ fn response(raw: &[u8], head_only: bool) -> Result<(Vec<u8>, Body), Error> {
         Body::Stream(Some(0))
     } else if fields.chunked {
         Body::Chunked
+    } else if tls_peer && fields.length.is_none() {
+        fields.chunked = true;
+        Body::UntilNotify
     } else {
         Body::Stream(fields.length)
     };
@@ -192,6 +203,27 @@ async fn stream(
         }
     }
     Ok(())
+}
+
+// Translate a TLS close-delimited body into chunks. Only authenticated
+// EOF earns a terminating chunk, even on a plaintext client connection.
+async fn until_notify(
+    input: &mut (impl AsyncBufRead + Unpin),
+    output: &mut (impl AsyncWrite + Unpin),
+    idle: &Idle,
+) -> io::Result<()> {
+    loop {
+        let bytes = input.fill_buf().await?;
+        let n = bytes.len();
+        if n == 0 {
+            return output.write_all(b"0\r\n\r\n").await;
+        }
+        output.write_all(format!("{n:x}\r\n").as_bytes()).await?;
+        idle.send(output, bytes).await?;
+        output.write_all(b"\r\n").await?;
+        output.flush().await?;
+        input.consume(n);
+    }
 }
 
 // Reframe validated chunks. A malformed or truncated stream never receives

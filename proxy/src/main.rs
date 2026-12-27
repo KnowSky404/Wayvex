@@ -4,11 +4,12 @@ mod http;
 mod offline;
 mod relay;
 mod socks;
+mod tls;
 
 use config::{Config, Destination, Listener, Protocol, Route};
 use std::{env, io, path::Path, process::ExitCode, sync::Arc, time::Duration};
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::watch,
     task::JoinSet,
@@ -19,34 +20,60 @@ const MAX_SESSIONS: usize = 32;
 const SETUP: Duration = Duration::from_secs(5);
 const GRACE: Duration = Duration::from_secs(2);
 
+// Type erasure happens once per hop, after handshake and before protocol I/O.
+trait Transport: AsyncRead + AsyncWrite + Send + Unpin {
+    fn plain(&self) -> Option<&TcpStream> {
+        None
+    }
+}
+impl Transport for TcpStream {
+    fn plain(&self) -> Option<&TcpStream> {
+        Some(self)
+    }
+}
+impl Transport for tokio_rustls::client::TlsStream<TcpStream> {}
+impl Transport for tokio_rustls::server::TlsStream<TcpStream> {}
+type Stream = Box<dyn Transport>;
+
+struct Established {
+    peer: Stream,
+    bound: std::net::SocketAddr,
+    exchange: Exchange,
+    peer_early: Vec<u8>,
+}
+
 enum Exchange {
     Tunnel(Vec<u8>),
     Forward(http::Forward),
 }
 
-async fn select_protocol(client: &TcpStream, listener: Listener) -> Option<Protocol> {
-    match listener {
-        Listener::Fixed(protocol) => Some(protocol),
+async fn accept(client: TcpStream, listener: &Listener) -> Option<(Stream, Protocol)> {
+    let protocol = match listener {
+        Listener::Https(acceptor) => {
+            return Some((tls::accept(acceptor, client).await?, Protocol::Http));
+        }
+        Listener::Fixed(protocol) => *protocol,
         Listener::Mixed => {
             let mut first = [0];
             if client.peek(&mut first).await.ok()? != 1 {
                 return None;
             }
             match first[0] {
-                5 => Some(Protocol::Socks),
-                b'A'..=b'Z' => Some(Protocol::Http),
-                _ => None,
+                5 => Protocol::Socks,
+                b'A'..=b'Z' => Protocol::Http,
+                _ => return None,
             }
         }
-    }
+    };
+    Some((Box::new(client), protocol))
 }
 
 async fn establish(
-    client: &mut TcpStream,
+    client: &mut Stream,
     config: &Config,
     protocol: Protocol,
     until: Instant,
-) -> Result<(TcpStream, Exchange, Vec<u8>), Vec<u8>> {
+) -> Result<Established, Vec<u8>> {
     let (requested, exchange) = match protocol {
         Protocol::Http => http::receive(client)
             .await
@@ -76,7 +103,7 @@ async fn establish(
     if Instant::now() >= until {
         return Err(Vec::new());
     }
-    let mut peer = TcpStream::connect(route.endpoint())
+    let socket = TcpStream::connect(route.endpoint())
         .await
         .map_err(|err| match protocol {
             Protocol::Http => http::Error::Gateway.response().into_bytes(),
@@ -91,6 +118,22 @@ async fn establish(
         Protocol::Http => http::Error::Gateway.response().into_bytes(),
         Protocol::Socks => socks::failure(1),
     };
+    let bound = socket.local_addr().map_err(|_| gateway())?;
+    let mut peer: Stream = match route {
+        Route::Https(_, index) => config
+            .tls_upstreams
+            .get(index)
+            .ok_or_else(gateway)?
+            .connect(socket)
+            .await
+            .map_err(|_| gateway())?,
+        _ => Box::new(socket),
+    };
+    // Certificate verification can finish in the same poll as the deadline.
+    // Check again before disclosing a target to the upstream.
+    if Instant::now() >= until {
+        return Err(Vec::new());
+    }
     let mut peer_early = Vec::new();
     match route {
         Route::Socks5 { target, .. } => {
@@ -103,31 +146,37 @@ async fn establish(
                 .await
                 .map_err(|_| gateway())?;
         }
-        Route::Http(_) if forward_head.is_none() => {
+        Route::Http(_) | Route::Https(..) if forward_head.is_none() => {
             peer_early = http::connect(&mut peer, &requested)
                 .await
                 .map_err(|_| gateway())?;
         }
-        Route::Direct(_) | Route::Http(_) => (),
+        Route::Direct(_) | Route::Http(_) | Route::Https(..) => (),
     }
     if let Some(head) = forward_head {
         peer.write_all(&head).await.map_err(|_| gateway())?;
+        peer.flush().await.map_err(|_| gateway())?;
     }
-    Ok((peer, exchange, peer_early))
+    Ok(Established {
+        peer,
+        bound,
+        exchange,
+        peer_early,
+    })
 }
 
 async fn session(
-    mut client: TcpStream,
+    client: TcpStream,
     config: Arc<Config>,
     mut stop: watch::Receiver<()>,
     until: Instant,
 ) {
     // One absolute setup deadline covers classification, negotiation, dial and reply.
-    let protocol = tokio::select! {
+    let (mut client, protocol) = tokio::select! {
         biased;
         _ = stop.changed() => return,
         _ = sleep_until(until) => return,
-        selected = select_protocol(&client, config.listener) => match selected {
+        selected = accept(client, &config.listener) => match selected {
             Some(protocol) => protocol,
             None => return,
         },
@@ -140,33 +189,55 @@ async fn session(
     };
     if Instant::now() >= until {
         if protocol == Protocol::Http {
-            let _ = client.try_write(http::Error::Timeout.response().as_bytes());
+            // Best effort only. Never extend the setup deadline for a slow reader.
+            tokio::select! {
+                biased;
+                _ = async {
+                    client.write_all(http::Error::Timeout.response().as_bytes()).await?;
+                    client.shutdown().await
+                } => (),
+                _ = std::future::ready(()) => (),
+            }
         }
         return;
     }
     let socks_reply;
     let reply: &[u8] = match &result {
-        Ok((_, Exchange::Forward(_), _)) => &[],
-        Ok((peer, Exchange::Tunnel(_), _)) => match protocol {
+        Ok(Established {
+            exchange: Exchange::Forward(_),
+            ..
+        }) => &[],
+        Ok(Established {
+            bound,
+            exchange: Exchange::Tunnel(_),
+            ..
+        }) => match protocol {
             Protocol::Http => http::OK,
             Protocol::Socks => {
-                let Ok(bound) = peer.local_addr() else {
-                    return;
-                };
-                socks_reply = socks::connected(bound);
+                socks_reply = socks::connected(*bound);
                 &socks_reply
             }
         },
         Err(bytes) => bytes,
     };
     // Once a reply starts, never append another status on timeout.
+    let failed = result.is_err();
     tokio::select! {
         biased;
         _ = stop.changed() => return,
         _ = sleep_until(until) => return,
-        sent = client.write_all(reply) => if sent.is_err() { return; },
+        sent = async {
+            client.write_all(reply).await?;
+            if failed { client.shutdown().await } else { client.flush().await }
+        } => if sent.is_err() { return; },
     }
-    let Ok((peer, exchange, peer_early)) = result else {
+    let Ok(Established {
+        peer,
+        exchange,
+        peer_early,
+        ..
+    }) = result
+    else {
         return;
     };
     let idle = relay::Idle::new();

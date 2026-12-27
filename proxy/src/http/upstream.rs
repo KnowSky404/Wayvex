@@ -29,6 +29,7 @@ pub async fn connect(
     peer.write_all(request.as_bytes())
         .await
         .map_err(|_| Error::Gateway)?;
+    peer.flush().await.map_err(|_| Error::Gateway)?;
     let (raw, early) = read_head(peer).await.map_err(|_| Error::Gateway)?;
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let response = parse_response(&raw, &mut headers)?;

@@ -1,3 +1,4 @@
+use crate::tls;
 use std::{
     collections::HashMap,
     fmt,
@@ -14,8 +15,8 @@ pub enum Protocol {
     Socks,
 }
 
-#[derive(Clone, Copy, PartialEq)]
 pub enum Listener {
+    Https(tokio_rustls::TlsAcceptor),
     Fixed(Protocol),
     Mixed,
 }
@@ -30,6 +31,10 @@ impl Destination {
     // The caller validates the port according to context. A SOCKS reply
     // may carry a zero bound port, but a destination never may.
     pub fn name(host: &str, port: u16) -> Option<Self> {
+        Some(Self::Name(Self::dns_name(host)?, port))
+    }
+
+    pub fn dns_name(host: &str) -> Option<String> {
         Target::parse("host", host).ok()?;
         let host = host.to_ascii_lowercase();
         // Refuse numeric addresses in domain form, including shortened and hex forms.
@@ -41,7 +46,7 @@ impl Destination {
         }) {
             return None;
         }
-        Some(Self::Name(host, port))
+        Some(host)
     }
 }
 
@@ -80,6 +85,7 @@ impl Destination {
 pub enum Route {
     Direct(SocketAddr),
     Http(SocketAddr),
+    Https(SocketAddr, usize),
     Socks5 {
         proxy: SocketAddr,
         target: SocketAddr,
@@ -90,7 +96,9 @@ pub enum Route {
 impl Route {
     pub fn endpoint(self) -> SocketAddr {
         match self {
-            Self::Direct(addr) | Self::Http(addr) | Self::Socks5h(addr) => addr,
+            Self::Direct(addr) | Self::Http(addr) | Self::Https(addr, _) | Self::Socks5h(addr) => {
+                addr
+            }
             Self::Socks5 { proxy, .. } => proxy,
         }
     }
@@ -100,12 +108,27 @@ pub struct Config {
     pub listener: Listener,
     pub listen: SocketAddr,
     pub routes: HashMap<Destination, Route>,
+    pub tls_upstreams: Vec<tls::Upstream>,
 }
 
 fn read(path: &Path) -> Option<String> {
     const LIMIT: u64 = 65536;
     let mut text = String::new();
-    if !path.metadata().ok()?.is_file() {
+    regular(path, false)?
+        .take(LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() <= LIMIT as usize).then_some(text)
+}
+
+pub fn regular(path: &Path, no_follow: bool) -> Option<File> {
+    let meta = if no_follow {
+        path.symlink_metadata()
+    } else {
+        path.metadata()
+    }
+    .ok()?;
+    if !meta.is_file() {
         return None;
     }
     let mut options = File::options();
@@ -114,14 +137,13 @@ fn read(path: &Path) -> Option<String> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         // Do not block if the path becomes a FIFO between metadata and open.
-        options.custom_flags(libc::O_NONBLOCK);
+        options.custom_flags(libc::O_NONBLOCK | if no_follow { libc::O_NOFOLLOW } else { 0 });
     }
     let file = options.open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    file.take(LIMIT + 1).read_to_string(&mut text).ok()?;
-    (text.len() <= LIMIT as usize).then_some(text)
+    Some(file)
 }
 
 fn port(digits: &str) -> Option<u16> {
@@ -169,6 +191,7 @@ fn parse_allow(entry: &str) -> Option<(Destination, Option<SocketAddr>)> {
 
 enum Kind {
     Http,
+    Https(usize),
     Socks5,
     Socks5h,
 }
@@ -189,26 +212,39 @@ impl Outlet {
             }),
             _ if matches!(requested, Destination::Name(..)) && endpoint.is_some() => None,
             Kind::Http => Some(Route::Http(self.proxy)),
+            Kind::Https(index) => Some(Route::Https(self.proxy, index)),
             Kind::Socks5h => Some(Route::Socks5h(self.proxy)),
         }
     }
 }
 
-fn parse_outlet(line: &str) -> Option<(&str, Outlet)> {
+fn parse_outlet<'a>(
+    line: &'a str,
+    base: &Path,
+    tls_upstreams: &mut Vec<tls::Upstream>,
+) -> Option<(&'a str, Outlet)> {
     let (id, rest) = line.strip_prefix("outlet ")?.split_once(' ')?;
-    let (kind, address) = rest.split_once(' ')?;
-    // Mixed is a configuration choice only. Collapse exactly one explicit
-    // member to a typed outlet before policy selection or any socket I/O.
-    let (kind, address) = if kind == "mixed" {
-        let (endpoint, member) = address.split_once(' ')?;
-        (member, endpoint)
-    } else {
-        (kind, address)
-    };
-    let kind = match kind {
-        "http" => Kind::Http,
-        "socks5" => Kind::Socks5,
-        "socks5h" => Kind::Socks5h,
+    let fields: Vec<_> = rest.split(' ').collect();
+    // Mixed selects only a plaintext member. HTTPS has its own explicit
+    // identity and trust inputs, validated even for unused candidates.
+    let (kind, address) = match fields.as_slice() {
+        ["https", address, args @ ..] => {
+            if tls_upstreams.len() >= 128 {
+                return None;
+            }
+            let index = tls_upstreams.len();
+            tls_upstreams.push(tls::Upstream::load(base, args)?);
+            (Kind::Https(index), address)
+        }
+        [member, address] | ["mixed", address, member] => {
+            let kind = match *member {
+                "http" => Kind::Http,
+                "socks5" => Kind::Socks5,
+                "socks5h" => Kind::Socks5h,
+                _ => return None,
+            };
+            (kind, address)
+        }
         _ => return None,
     };
     if !(1..=64).contains(&id.len())
@@ -231,21 +267,35 @@ fn parse_outlet(line: &str) -> Option<(&str, Outlet)> {
 impl Config {
     pub fn load(path: &Path) -> Option<Self> {
         let text = read(path)?;
-        Self::parse(&text, |file| read(&path.parent()?.join(file)))
+        let base = path.parent()?;
+        Self::parse_in(&text, base, |file| read(&base.join(file)))
     }
 
+    #[cfg(test)]
     fn parse(text: &str, policy: impl FnOnce(&str) -> Option<String>) -> Option<Self> {
+        Self::parse_in(text, Path::new("."), policy)
+    }
+
+    fn parse_in(
+        text: &str,
+        base: &Path,
+        policy: impl FnOnce(&str) -> Option<String>,
+    ) -> Option<Self> {
         let mut lines = text.lines();
         if lines.next()? != "proxy 1" {
             return None;
         }
-        let (mode, bind) = lines.next()?.strip_prefix("listen ")?.split_once(' ')?;
-        let listener = match mode {
-            "http" => Listener::Fixed(Protocol::Http),
-            "socks5" | "socks5h" => Listener::Fixed(Protocol::Socks),
-            "mixed" => Listener::Mixed,
+        let fields: Vec<_> = lines.next()?.split(' ').collect();
+        let (listener, bind) = match fields.as_slice() {
+            ["listen", "https", bind, args @ ..] => {
+                (Listener::Https(tls::listener(base, args)?), bind)
+            }
+            ["listen", "http", bind] => (Listener::Fixed(Protocol::Http), bind),
+            ["listen", "socks5" | "socks5h", bind] => (Listener::Fixed(Protocol::Socks), bind),
+            ["listen", "mixed", bind] => (Listener::Mixed, bind),
             _ => return None,
         };
+        let mut tls_upstreams = Vec::new();
         let listen = local(bind)?;
         let selection = lines.next_back()?;
         let mut grants = HashMap::new();
@@ -263,7 +313,7 @@ impl Config {
                     return None;
                 }
             } else {
-                let (id, outlet) = parse_outlet(line)?;
+                let (id, outlet) = parse_outlet(line, base, &mut tls_upstreams)?;
                 if outlet.proxy == listen
                     || grants.values().any(|a| *a == Some(outlet.proxy))
                     || outlets.insert(id, outlet).is_some()
@@ -317,8 +367,10 @@ impl Config {
             }
         } else if selection == "default direct" {
             for (requested, endpoint) in grants {
-                if listener == Listener::Fixed(Protocol::Http)
-                    && matches!(requested, Destination::Name(..))
+                if matches!(
+                    listener,
+                    Listener::Fixed(Protocol::Http) | Listener::Https(_)
+                ) && matches!(requested, Destination::Name(..))
                 {
                     return None;
                 }
@@ -335,6 +387,7 @@ impl Config {
             listener,
             listen,
             routes,
+            tls_upstreams,
         })
     }
 }

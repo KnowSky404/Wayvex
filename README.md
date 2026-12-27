@@ -6,12 +6,15 @@ The default build only describes decisions. It never resolves names,
 contacts an endpoint or changes system routes.
 
 The separate [opt-in proxy build](proxy/README.md) supports HTTP/1.1
-forwarding and CONNECT, SOCKS5 CONNECT and a mixed plaintext listener.
+forwarding and CONNECT on HTTP and HTTPS listeners, SOCKS5 CONNECT
+and a mixed plaintext listener.
 The [Alpha runtime](docs/specs/alpha-runtime.md) currently dials only
-explicit loopback endpoints, either Direct or through one HTTP, SOCKS5 or
-SOCKS5h proxy. SOCKS5 uses local pins for names. HTTP and SOCKS5h outlets
+explicit loopback endpoints, either Direct or through one HTTP, HTTPS, SOCKS5 or
+SOCKS5h proxy. SOCKS5 uses local pins for names. HTTP, HTTPS and SOCKS5h outlets
 can receive explicitly delegated synthetic names. A mixed outlet selects
-one of these three protocols explicitly at startup.
+HTTP, SOCKS5 or SOCKS5h explicitly at startup. HTTPS uses TLS 1.3
+to the proxy. CONNECT payloads remain opaque. Proxy client authentication
+is still pending.
 Use it only in an isolated, trusted test environment.
 
 ## Build and verify
