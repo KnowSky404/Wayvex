@@ -24,8 +24,13 @@ pub(super) fn parse_response<'a, 'b>(
 pub async fn connect(
     peer: &mut (impl AsyncRead + AsyncWrite + Unpin),
     target: &Destination,
+    basic: Option<&crate::auth::Basic>,
 ) -> Result<Vec<u8>, Error> {
-    let request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+    let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
+    if let Some(auth) = basic {
+        auth.append(&mut request);
+    }
+    request.push_str("\r\n");
     peer.write_all(request.as_bytes())
         .await
         .map_err(|_| Error::Gateway)?;

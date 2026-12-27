@@ -9,50 +9,15 @@ use rustls::{
     sign::{CertifiedKey, SingleCertAndKey},
     version::TLS13,
 };
-use std::{
-    io::{self, Read},
-    net::IpAddr,
-    path::Path,
-    sync::Arc,
-};
+use std::{io, net::IpAddr, path::Path, sync::Arc};
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 const HTTP: &[u8] = b"http/1.1";
 type Certificate = CertificateDer<'static>;
 
-fn der(base: &Path, name: &str, private: bool) -> Option<Vec<u8>> {
-    if name.is_empty() || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return None;
-    }
-    let file = crate::config::regular(&base.join(name), true)?;
-    let meta = file.metadata().ok()?;
-    if private {
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let owner = std::fs::metadata("/proc/self").ok()?.uid();
-            if meta.uid() != owner
-                || meta.nlink() != 1
-                || !matches!(meta.mode() & 0o7777, 0o400 | 0o600)
-            {
-                return None;
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        return None;
-    }
-    let size = meta.len();
-    if !(1..=65536).contains(&size) {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(size as usize);
-    file.take(size + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() == size as usize).then_some(bytes)
-}
-
 fn certificate(base: &Path, name: &str) -> Option<Certificate> {
-    let cert = Certificate::from(der(base, name, false)?);
+    let cert = Certificate::from(crate::config::material(base, name, false, 65536)?);
     ParsedCertificate::try_from(&cert).ok()?;
     Some(cert)
 }
@@ -78,7 +43,7 @@ pub fn listener(base: &Path, args: &[&str]) -> Option<TlsAcceptor> {
     if chain.iter().map(|cert| cert.len() + 5).sum::<usize>() > 65536 {
         return None;
     }
-    let key = PrivateKeyDer::try_from(der(base, key, true)?).ok()?;
+    let key = PrivateKeyDer::try_from(crate::config::material(base, key, true, 65536)?).ok()?;
     if !matches!(key, PrivateKeyDer::Pkcs8(_)) {
         return None;
     }

@@ -82,15 +82,24 @@ impl Forward {
     }
 
     // Render only after route selection, still before opening the socket.
-    pub fn head(&self, target: &Destination, route: Route) -> Result<Vec<u8>, Error> {
+    pub fn head(
+        &self,
+        target: &Destination,
+        route: Route,
+        basic: Option<&crate::auth::Basic>,
+    ) -> Result<Vec<u8>, Error> {
         let prefix = match route {
-            Route::Direct(_) | Route::Socks5 { .. } | Route::Socks5h(_) => String::new(),
+            Route::Direct(_) | Route::Socks5 { .. } | Route::Socks5h(..) => String::new(),
             Route::Http(_) | Route::Https(..) => format!("http://{target}"),
         };
-        self.fields.render(format!(
+        let mut head = format!(
             "{} {prefix}{} HTTP/1.1\r\nHost: {target}\r\n",
             self.method, self.path
-        ))
+        );
+        if let Some(auth) = basic {
+            auth.append(&mut head);
+        }
+        self.fields.render(head)
     }
 
     pub async fn run(

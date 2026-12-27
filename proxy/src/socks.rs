@@ -1,4 +1,5 @@
-//! RFC 1928 CONNECT for explicitly trusted, no-auth loopback clients.
+//! RFC 1928 CONNECT for explicitly trusted, loopback clients.
+use crate::auth::{PACKET, Password};
 use crate::config::Destination;
 use std::{
     io,
@@ -46,11 +47,19 @@ fn packet(code: u8, address: &Destination) -> Vec<u8> {
 pub async fn connect(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     target: &Destination,
+    auth: Option<&Password>,
 ) -> io::Result<()> {
     let invalid = io::ErrorKind::InvalidData;
-    stream.write_all(&[VERSION, 1, 0]).await?;
-    if stream.read_u16().await? != 0x0500 {
+    let method = if auth.is_some() { 2 } else { 0 };
+    stream.write_all(&[VERSION, 1, method]).await?;
+    if stream.read_u16().await?.to_be_bytes() != [VERSION, method] {
         return Err(invalid.into());
+    }
+    if let Some(auth) = auth {
+        stream.write_all(auth.request()).await?;
+        if stream.read_u16().await?.to_be_bytes() != [1, 0] {
+            return Err(invalid.into());
+        }
     }
     stream.write_all(&packet(1, target)).await?;
     let mut header = [0; 4];
@@ -67,9 +76,30 @@ pub async fn connect(
     Ok(())
 }
 
+// RFC 1929 lengths are single octets. Read exactly one packet, including
+// both length fields in the comparison, without consuming any CONNECT bytes.
+async fn verify(stream: &mut (impl AsyncRead + Unpin), auth: &Password) -> io::Result<bool> {
+    let mut packet = zeroize::Zeroizing::new([0; PACKET]);
+    stream.read_exact(&mut packet[..2]).await?;
+    if packet[0] != 1 || packet[1] == 0 {
+        return Ok(false);
+    }
+    let split = 2 + usize::from(packet[1]);
+    stream.read_exact(&mut packet[2..=split]).await?;
+    let length = usize::from(packet[split]);
+    if length == 0 {
+        return Ok(false);
+    }
+    stream
+        .read_exact(&mut packet[split + 1..=split + length])
+        .await?;
+    Ok(auth.accepts(&packet))
+}
+
 // Read exact fields so bytes coalesced with the request stay in the stream.
 pub async fn receive(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    auth: Option<&Password>,
 ) -> Result<Destination, Vec<u8>> {
     let silent = |_: io::Error| Vec::new();
     if stream.read_u8().await.map_err(silent)? != VERSION {
@@ -81,11 +111,17 @@ pub async fn receive(
         .read_exact(&mut methods[..count])
         .await
         .map_err(silent)?;
-    // This listener supports only no-auth. Inspect only the advertised bytes.
-    if !methods[..count].contains(&0) {
+    let method = if auth.is_some() { 2 } else { 0 };
+    if !methods[..count].contains(&method) {
         return Err(vec![VERSION, 0xff]);
     }
-    stream.write_all(&[VERSION, 0]).await.map_err(silent)?;
+    stream.write_all(&[VERSION, method]).await.map_err(silent)?;
+    if let Some(auth) = auth {
+        if !verify(stream, auth).await.unwrap_or(false) {
+            return Err(vec![1, 1]);
+        }
+        stream.write_all(&[1, 0]).await.map_err(silent)?;
+    }
 
     let malformed = |_: io::Error| failure(1);
     let mut header = [0; 4];
@@ -149,7 +185,7 @@ mod tests {
         };
         let reader = async {
             assert_eq!(
-                receive(&mut server).await,
+                receive(&mut server, None).await,
                 Ok(Destination::Name("a.test".into(), 0x1234))
             );
             assert_eq!(server.read_u8().await.unwrap(), 0xff);
@@ -174,7 +210,7 @@ mod tests {
             } else {
                 Vec::new()
             };
-            assert_eq!(receive(&mut server).await, Err(expected));
+            assert_eq!(receive(&mut server, None).await, Err(expected));
             drop(server);
             let mut extra = Vec::new();
             assert_eq!(client.read_to_end(&mut extra).await.unwrap(), 0);
@@ -209,7 +245,7 @@ mod tests {
                 };
                 let downstream = async {
                     assert_eq!(
-                        connect(&mut client, &target).await.is_ok(),
+                        connect(&mut client, &target, None).await.is_ok(),
                         end == reply.len()
                     );
                     if end == reply.len() {

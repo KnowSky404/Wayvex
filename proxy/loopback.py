@@ -66,7 +66,7 @@ class Fixture(unittest.TestCase):
         )
         self.addCleanup(self.stop)
         self.assertTrue(select.select([self.process.stderr], [], [], 5)[0])
-        self.assertEqual(self.process.stderr.readline(), b"proxy ready\n")
+        self.assertTrue(self.process.stderr.readline() == b"proxy ready\n")
 
     def stop(self):
         if self.process is None:
@@ -76,8 +76,8 @@ class Fixture(unittest.TestCase):
         try:
             proc.terminate()
             self.assertEqual(proc.wait(4), 0)
-            self.assertEqual(proc.stderr.read(), b"")
-            self.assertEqual(proc.stdout.read(), b"")
+            self.assertFalse(bool(proc.stderr.read()))
+            self.assertFalse(bool(proc.stdout.read()))
         finally:
             if proc.poll() is None:
                 proc.kill()

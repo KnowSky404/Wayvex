@@ -10,6 +10,7 @@ pub use upstream::connect;
 pub const OK: &[u8] = b"HTTP/1.1 200 Connection Established\r\n\r\n";
 pub enum Error {
     Bad,
+    Challenge,
     Forbidden,
     Method,
     Large,
@@ -21,6 +22,9 @@ impl Error {
     pub fn response(&self) -> String {
         let status = match self {
             Self::Bad => "400 Bad Request",
+            Self::Challenge => {
+                "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Wayvex\""
+            }
             Self::Forbidden => "403 Forbidden",
             Self::Method => "405 Method Not Allowed\r\nAllow: CONNECT, GET, HEAD, POST",
             Self::Large => "431 Request Header Fields Too Large",
@@ -33,12 +37,17 @@ impl Error {
 
 pub async fn receive(
     reader: &mut (impl AsyncRead + Unpin),
+    auth: Option<&crate::auth::Basic>,
 ) -> Result<(Destination, Exchange), Error> {
     let (head, early) = read_head(reader).await?;
-    parse(&head, early)
+    parse(&head, early, auth)
 }
 
-fn parse(head: &[u8], early: Vec<u8>) -> Result<(Destination, Exchange), Error> {
+fn parse(
+    head: &[u8],
+    early: Vec<u8>,
+    auth: Option<&crate::auth::Basic>,
+) -> Result<(Destination, Exchange), Error> {
     use Error::*;
     let mut fields = [httparse::EMPTY_HEADER; 64];
     let mut request = httparse::Request::new(&mut fields);
@@ -47,13 +56,15 @@ fn parse(head: &[u8], early: Vec<u8>) -> Result<(Destination, Exchange), Error> 
         Err(httparse::Error::TooManyHeaders) => return Err(Large),
         _ => return Err(Bad),
     }
-    // This listener accepts no proxy credentials, even on a nominated hop field.
-    if request
+    let mut credentials = request
         .headers
         .iter()
-        .any(|h| h.name.eq_ignore_ascii_case("proxy-authorization"))
-    {
-        return Err(Bad);
+        .filter(|h| h.name.eq_ignore_ascii_case("proxy-authorization"));
+    match (auth, credentials.next(), credentials.next()) {
+        (Some(expected), Some(field), None) if expected.accepts(field.value) => (),
+        (Some(_), ..) => return Err(Challenge),
+        (None, Some(_), _) => return Err(Bad),
+        (None, None, _) => (),
     }
     match request.method {
         Some("CONNECT") => (),
@@ -136,7 +147,7 @@ mod tests {
         for split in 0..=bytes.len() {
             let (first, second) = bytes.split_at(split);
             let mut input = first.chain(second);
-            let Ok((dest, Exchange::Tunnel(mut body))) = receive(&mut input).await else {
+            let Ok((dest, Exchange::Tunnel(mut body))) = receive(&mut input, None).await else {
                 panic!("split {split}")
             };
             assert_eq!(dest, Destination::Address("[::1]:123".parse().unwrap()));
@@ -150,14 +161,14 @@ mod tests {
         let mut full = [HEAD, b"X: "].concat();
         full.resize(16384 - 4, b'a');
         full.extend(b"\r\n\r\n");
-        assert!(receive(&mut full.as_slice()).await.is_ok());
+        assert!(receive(&mut full.as_slice(), None).await.is_ok());
         full.insert(HEAD.len() + 3, b'a');
         assert!(matches!(
-            receive(&mut full.as_slice()).await,
+            receive(&mut full.as_slice(), None).await,
             Err(Error::Large)
         ));
         let fields = [HEAD, &b"X: a\r\n".repeat(63), b"\r\n"].concat();
-        assert!(receive(&mut fields.as_slice()).await.is_ok());
+        assert!(receive(&mut fields.as_slice(), None).await.is_ok());
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -170,7 +181,7 @@ mod tests {
             b"CONNECT x@127.0.0.1:80 HTTP/1.1\r\nHost: x@127.0.0.1:80\r\n\r\n",
             b"CONNECT 127.0.0.1:80 HTTP/1.1\r\nHost : 127.0.0.1:80\r\n\r\n",
         ] {
-            assert!(matches!(receive(&mut bad).await, Err(Error::Bad)));
+            assert!(matches!(receive(&mut bad, None).await, Err(Error::Bad)));
         }
     }
 }

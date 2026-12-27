@@ -13,9 +13,10 @@ explicit loopback endpoints, either Direct or through one HTTP, HTTPS, SOCKS5 or
 SOCKS5h proxy. SOCKS5 uses local pins for names. HTTP, HTTPS and SOCKS5h outlets
 can receive explicitly delegated synthetic names. A mixed outlet selects
 HTTP, SOCKS5 or SOCKS5h explicitly at startup. HTTPS uses TLS 1.3
-to the proxy. CONNECT payloads remain opaque. Proxy client authentication
-is still pending.
-Use it only in an isolated, trusted test environment.
+to the proxy. CONNECT payloads remain opaque. Each hop can independently
+require [Basic over HTTPS or SOCKS username/password](proxy/README.md#hop-authentication).
+SOCKS credentials are cleartext. Use ephemeral synthetic credentials only
+in an isolated, trusted test environment.
 
 ## Build and verify
 
