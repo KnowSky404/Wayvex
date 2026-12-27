@@ -1,6 +1,6 @@
-# HTTP CONNECT to Direct
+# HTTP/1.1 to Direct
 
-This is the first slice of [BAP1](../docs/specs/alpha-runtime.md#ordered-acceptance).
+This is the HTTP slice of [BAP1](../docs/specs/alpha-runtime.md#ordered-acceptance).
 Use only on a trusted, isolated host with synthetic data. Any local process
 able to reach this unauthenticated listener can access the allowed ports.
 Do not allow a sensitive service or an endpoint that can forward elsewhere.
@@ -37,16 +37,36 @@ proxy evaluates each allowed IP against the same snapshot. Only Direct
 survives. Reject, unavailable and unmapped routes deny without dialing.
 Restart to reload. There is no DNS, proxy discovery, or second attempt.
 
-Wait for `proxy ready` on stderr. Send HTTP/1.1 CONNECT with one matching
-Host including port. No body framing, credentials or upgrades. Heads are
-limited to 16 KiB and 64 fields. Other listener modes, HTTP forwarding,
+Wait for `proxy ready` on stderr. Each client connection supports one
+HTTP/1.1 exchange with exactly one matching Host. A client
+`Proxy-Authorization` field causes a 400 response before dialing,
+including on CONNECT. Heads are limited to
+16 KiB and 64 fields, with printable ASCII and CRLF. Other listener modes,
 proxy chains and hostnames remain unsupported. No system routes change.
 The existing offline commands and help retain their exact output.
+
+- CONNECT requires an explicit port, no body framing, credentials or
+  upgrades. A successful dial opens a bidirectional tunnel.
+- GET and HEAD accept no body. POST requires one decimal Content-Length.
+  Use an absolute HTTP URL such as `http://127.0.0.1:18080/test?x=1`.
+  An omitted port means 80. Wayvex sends only the path and query to the
+  allowed origin, regenerates Host, and sets Connection to close. Hop
+  fields are stripped in both directions. Origin Authorization is
+  preserved on forward requests. Never use real secrets on this plaintext
+  listener. No pipelining, Expect, request transfer coding or upgrades.
+- The origin must return a final HTTP/1.1 response. Interim responses and
+  407 are rejected. A final response can end an upload early. Responses
+  support fixed length, EOF delimiting and chunked framing with up to 16
+  hexadecimal digits per chunk size and no extensions or trailers.
+  Chunk boundaries are checked and sizes normalized. HEAD, 204, 205 and
+  304 responses deliver no body. Invalid response heads give 502.
+  Truncation or malformed framing after the head closes the stream without
+  a second response or a fabricated terminating chunk.
 
 At most 32 sessions share the listener. Excess connections close immediately.
 Setup has five seconds. Only successful payload writes refresh the 30-second
 idle deadline. Each direction has a 16 KiB buffer. On Linux SIGINT or SIGTERM
-stops admission, cancels setup and allows active tunnels two seconds to drain.
+stops admission, cancels setup and allows active exchanges two seconds to drain.
 Exit codes for serve are 0 for normal stop, 1 for runtime failure, 2 for
 usage and 3 for configuration failure. To roll back, stop the proxy, remove
 the test client's explicit proxy setting and use the default offline build.
@@ -69,8 +89,10 @@ every head split, size limits, policy and the shared CLI goldens.
 
 Linux x86-64, Rust 1.100.1. [Cargo.toml](Cargo.toml) selects Tokio 1.55.0
 for a current-thread executor, TCP, signals, cancellation and timers, and
-httparse 1.10.1 for HTTP syntax. Wayvex applies the CONNECT restrictions
-and owns the relay. No TLS, crypto or peer engine is linked by this slice.
+httparse 1.10.1 for HTTP syntax. The Unix build directly uses the already
+locked libc 0.2.192 for nonblocking open. Configuration and policy paths
+must name regular files before and after opening. Wayvex owns the HTTP
+framing and relay. No TLS, crypto or peer engine is linked by this slice.
 The [lockfile](Cargo.lock) records crates.io sources and digests for all
 18 external packages including platform alternatives. Archive SHA-256
 values matched the lock. Use `cargo tree --manifest-path proxy/Cargo.toml --frozen -e features`

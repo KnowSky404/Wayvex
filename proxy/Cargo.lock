@@ -144,6 +144,7 @@ name = "wayvex-proxy"
 version = "0.1.0"
 dependencies = [
  "httparse",
+ "libc",
  "tokio",
  "wayvex",
 ]

@@ -1,4 +1,7 @@
+mod fields;
+mod forward;
 use crate::config::authority;
+use forward::Forward;
 use std::net::SocketAddr;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -17,7 +20,7 @@ impl Error {
         let status = match self {
             Self::Bad => "400 Bad Request",
             Self::Forbidden => "403 Forbidden",
-            Self::Method => "405 Method Not Allowed\r\nAllow: CONNECT",
+            Self::Method => "405 Method Not Allowed\r\nAllow: CONNECT, GET, HEAD, POST",
             Self::Large => "431 Request Header Fields Too Large",
             Self::Gateway => "502 Bad Gateway",
             Self::Timeout => "504 Gateway Timeout",
@@ -26,7 +29,19 @@ impl Error {
     }
 }
 
-fn parse(head: &[u8]) -> Result<SocketAddr, Error> {
+pub enum Exchange {
+    Tunnel(Vec<u8>),
+    Forward(Forward),
+}
+
+pub async fn receive(
+    reader: &mut (impl AsyncRead + Unpin),
+) -> Result<(SocketAddr, Exchange), Error> {
+    let (head, early) = read_head(reader).await?;
+    parse(&head, early)
+}
+
+fn parse(head: &[u8], early: Vec<u8>) -> Result<(SocketAddr, Exchange), Error> {
     use Error::*;
     let mut fields = [httparse::EMPTY_HEADER; 64];
     let mut request = httparse::Request::new(&mut fields);
@@ -35,8 +50,21 @@ fn parse(head: &[u8]) -> Result<SocketAddr, Error> {
         Err(httparse::Error::TooManyHeaders) => return Err(Large),
         _ => return Err(Bad),
     }
-    if request.method != Some("CONNECT") {
-        return Err(Method);
+    // This listener accepts no proxy credentials, even on a nominated hop field.
+    if request
+        .headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case("proxy-authorization"))
+    {
+        return Err(Bad);
+    }
+    match request.method {
+        Some("CONNECT") => (),
+        Some("GET" | "HEAD" | "POST") => {
+            let (target, forward) = Forward::parse(&request, early)?;
+            return Ok((target, Exchange::Forward(forward)));
+        }
+        _ => return Err(Method),
     }
     let target = request.path.and_then(authority).ok_or(Bad)?;
     if request.version != Some(1) {
@@ -49,15 +77,8 @@ fn parse(head: &[u8]) -> Result<SocketAddr, Error> {
                 let value = std::str::from_utf8(field.value).map_err(|_| Bad)?;
                 host = Some(authority(value).ok_or(Bad)?);
             }
-            "host"
-            | "content-length"
-            | "transfer-encoding"
-            | "expect"
-            | "upgrade"
-            | "trailer"
-            | "te"
-            | "proxy-authorization"
-            | "authorization" => return Err(Bad),
+            "host" | "content-length" | "transfer-encoding" | "expect" | "upgrade" | "trailer"
+            | "te" | "authorization" => return Err(Bad),
             "connection" | "proxy-connection"
                 if !field.value.eq_ignore_ascii_case(b"keep-alive")
                     && !field.value.eq_ignore_ascii_case(b"close") =>
@@ -70,13 +91,11 @@ fn parse(head: &[u8]) -> Result<SocketAddr, Error> {
     if host != Some(target) {
         return Err(Bad);
     }
-    Ok(target)
+    Ok((target, Exchange::Tunnel(early)))
 }
 
 // Scan each byte once, including delimiters split across reads. Only the head is HTTP.
-pub async fn receive(
-    reader: &mut (impl AsyncRead + Unpin),
-) -> Result<(SocketAddr, Vec<u8>), Error> {
+async fn read_head(reader: &mut (impl AsyncRead + Unpin)) -> Result<(Vec<u8>, Vec<u8>), Error> {
     let mut buf = vec![0; 16 * 1024];
     let mut used = 0;
     while used < buf.len() {
@@ -92,8 +111,9 @@ pub async fn receive(
             match buf[i] {
                 b'\n' if cr => {
                     if buf[..=i].ends_with(b"\r\n\r\n") {
-                        let destination = parse(&buf[..=i])?;
-                        return Ok((destination, buf[i + 1..used + n].to_vec()));
+                        buf.truncate(used + n);
+                        let early = buf.split_off(i + 1);
+                        return Ok((buf, early));
                     }
                 }
                 b'\r' | b' '..=b'~' if !cr && (i > 0 || buf[i] != b'\r') => (),
@@ -119,7 +139,7 @@ mod tests {
         for split in 0..=bytes.len() {
             let (first, second) = bytes.split_at(split);
             let mut input = first.chain(second);
-            let Ok((dest, mut body)) = receive(&mut input).await else {
+            let Ok((dest, Exchange::Tunnel(mut body))) = receive(&mut input).await else {
                 panic!("split {split}")
             };
             assert_eq!(dest, "[::1]:123".parse().unwrap());

@@ -5,6 +5,7 @@ mod offline;
 mod relay;
 
 use config::Config;
+use http::Exchange;
 use std::{env, io, path::Path, process::ExitCode, sync::Arc, time::Duration};
 use tokio::{
     io::AsyncWriteExt,
@@ -21,15 +22,19 @@ const GRACE: Duration = Duration::from_secs(2);
 async fn establish(
     client: &mut TcpStream,
     config: &Config,
-) -> Result<(TcpStream, Vec<u8>), http::Error> {
-    let (target, early) = http::receive(client).await?;
+    until: Instant,
+) -> Result<(TcpStream, http::Exchange), http::Error> {
+    let (target, exchange) = http::receive(client).await?;
     if !config.direct.contains(&target) {
         return Err(http::Error::Forbidden);
+    }
+    if Instant::now() >= until {
+        return Err(http::Error::Timeout);
     }
     let peer = TcpStream::connect(target)
         .await
         .map_err(|_| http::Error::Gateway)?;
-    Ok((peer, early))
+    Ok((peer, exchange))
 }
 
 async fn session(
@@ -41,29 +46,43 @@ async fn session(
     let result = tokio::select! {
         biased;
         _ = stop.changed() => return,
-        _ = sleep_until(until) => {
-            let _ = client.try_write(http::Error::Timeout.response().as_bytes());
-            return;
-        }
-        result = establish(&mut client, &config) => result,
+        _ = sleep_until(until) => Err(http::Error::Timeout),
+        result = establish(&mut client, &config, until) => result,
     };
-    // Once a reply starts, never append a second status on timeout.
+    if Instant::now() >= until {
+        let _ = client.try_write(http::Error::Timeout.response().as_bytes());
+        return;
+    }
     let error;
     let reply = match &result {
-        Ok(_) => http::OK,
+        Ok((_, Exchange::Tunnel(_))) => http::OK,
+        Ok((_, Exchange::Forward(_))) => &[],
         Err(reason) => {
             error = reason.response();
             error.as_bytes()
         }
     };
+    // Once a reply starts, never append a second status on timeout.
     tokio::select! {
         biased;
         _ = stop.changed() => return,
         _ = sleep_until(until) => return,
         sent = client.write_all(reply) => if sent.is_err() { return; },
     }
-    if let Ok((peer, early)) = result {
-        relay::tunnel(client, peer, early).await;
+    let Ok((peer, exchange)) = result else {
+        return;
+    };
+    let idle = relay::Idle::new();
+    let transfer = async {
+        match exchange {
+            Exchange::Tunnel(early) => relay::tunnel(client, peer, early, &idle).await,
+            Exchange::Forward(request) => request.run(client, peer, &idle).await,
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = idle.expired() => (),
+        _ = transfer => (),
     }
 }
 

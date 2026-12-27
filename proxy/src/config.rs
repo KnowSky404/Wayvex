@@ -9,18 +9,30 @@ pub struct Config {
 fn read(path: &Path) -> Option<String> {
     const LIMIT: u64 = 65536;
     let mut text = String::new();
-    File::open(path)
-        .ok()?
-        .take(LIMIT + 1)
-        .read_to_string(&mut text)
-        .ok()?;
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Do not block if the path becomes a FIFO between metadata and open.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    file.take(LIMIT + 1).read_to_string(&mut text).ok()?;
     (text.len() <= LIMIT as usize).then_some(text)
 }
 
 pub fn authority(value: &str) -> Option<SocketAddr> {
     let addr: SocketAddr = value.parse().ok()?;
     let (_, port) = value.rsplit_once(':')?;
-    (addr.port() != 0 && !port.starts_with('0') && !value.contains('%')).then_some(addr)
+    (port.bytes().all(|b| b.is_ascii_digit()) && !port.starts_with('0') && !value.contains('%'))
+        .then_some(addr)
 }
 
 fn local(value: &str) -> Option<SocketAddr> {

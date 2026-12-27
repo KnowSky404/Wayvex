@@ -1,63 +1,114 @@
-use std::{io, sync::Mutex, time::Duration};
+use std::{future::poll_fn, io, pin::Pin, sync::Mutex, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
     time::{Instant, sleep_until},
 };
 
 const IDLE: Duration = Duration::from_secs(30);
+pub const BUFFER: usize = 16 * 1024;
+
+// Both directions share one deadline. Only positive payload writes extend it.
+pub struct Idle(Mutex<Instant>);
+
+impl Idle {
+    pub fn new() -> Self {
+        Self(Mutex::new(Instant::now() + IDLE))
+    }
+
+    pub async fn expired(&self) {
+        loop {
+            let at = *self.0.lock().unwrap();
+            if Instant::now() >= at {
+                return;
+            }
+            sleep_until(at).await;
+        }
+    }
+
+    pub async fn send(
+        &self,
+        sink: &mut (impl AsyncWrite + Unpin),
+        mut pending: &[u8],
+    ) -> io::Result<()> {
+        while !pending.is_empty() {
+            let written = poll_fn(|cx| {
+                if Instant::now() >= *self.0.lock().unwrap() {
+                    return std::task::Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+                }
+                Pin::new(&mut *sink).poll_write(cx, pending)
+            })
+            .await?;
+            if written == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            pending = &pending[written..];
+            *self.0.lock().unwrap() = Instant::now() + IDLE;
+        }
+        Ok(())
+    }
+}
 
 async fn pump(
     mut source: impl AsyncReadExt + Unpin,
     mut sink: impl AsyncWriteExt + Unpin,
     mut buffer: Vec<u8>,
-    deadline: &Mutex<Instant>,
+    idle: &Idle,
 ) -> io::Result<()> {
-    // Flush any bytes read alongside the CONNECT head before reading again.
+    idle.send(&mut sink, &buffer).await?;
+    buffer.resize(BUFFER, 0);
     loop {
-        let mut pending = buffer.as_slice();
-        while !pending.is_empty() {
-            if Instant::now() >= *deadline.lock().unwrap() {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            let written = sink.write(pending).await?;
-            if written == 0 {
-                return Err(io::ErrorKind::WriteZero.into());
-            }
-            pending = &pending[written..];
-            *deadline.lock().unwrap() = Instant::now() + IDLE;
-        }
-        buffer.resize(16 * 1024, 0);
         let n = source.read(&mut buffer).await?;
         if n == 0 {
             return sink.shutdown().await;
         }
-        buffer.truncate(n);
+        idle.send(&mut sink, &buffer[..n]).await?;
     }
 }
 
-pub async fn tunnel(mut client: TcpStream, mut peer: TcpStream, early: Vec<u8>) {
+pub async fn tunnel(
+    mut client: TcpStream,
+    mut peer: TcpStream,
+    early: Vec<u8>,
+    idle: &Idle,
+) -> io::Result<()> {
     let (cr, cw) = client.split();
     let (pr, pw) = peer.split();
-    let deadline = Mutex::new(Instant::now() + IDLE);
-    let transfer = async {
-        tokio::try_join!(
-            pump(cr, pw, early, &deadline),
-            pump(pr, cw, Vec::new(), &deadline)
-        )
-    };
-    let idle = async {
-        loop {
-            let at = *deadline.lock().unwrap();
-            if Instant::now() >= at {
-                break;
+    tokio::try_join!(pump(cr, pw, early, idle), pump(pr, cw, Vec::new(), idle))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn expired_before_ready_write() {
+        let idle = Idle(Mutex::new(Instant::now()));
+        let mut sink = Vec::new();
+        let err = idle.send(&mut sink, b"late").await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(sink.is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn write_ready_after_expiry_does_not_revive_a_stalled_stream() {
+        let idle = Idle::new();
+        let (mut writer, mut reader) = tokio::io::duplex(1);
+        writer.write_all(b"a").await.unwrap();
+        {
+            let send = idle.send(&mut writer, b"b");
+            tokio::pin!(send);
+            tokio::select! {
+                biased;
+                _ = &mut send => panic!("write must wait for capacity"),
+                _ = std::future::ready(()) => (),
             }
-            sleep_until(at).await;
+            *idle.0.lock().unwrap() = Instant::now();
+            assert_eq!(reader.read_u8().await.unwrap(), b'a');
+            assert_eq!(send.await.unwrap_err().kind(), io::ErrorKind::TimedOut);
         }
-    };
-    tokio::select! {
-        biased;
-        _ = idle => (),
-        _ = transfer => (),
+        drop(writer);
+        assert_eq!(reader.read(&mut [0; 1]).await.unwrap(), 0);
     }
 }

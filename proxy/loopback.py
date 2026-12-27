@@ -1,6 +1,7 @@
 """Opt-in Linux acceptance using only owned loopback TCP peers and synthetic bytes."""
 
 import concurrent.futures
+import os
 import pathlib
 import select
 import socket
@@ -33,7 +34,7 @@ def receive(sock, count=None):
     return bytes(data)
 
 
-class Connect(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.target = self.enterContext(listen())
@@ -105,6 +106,8 @@ class Connect(unittest.TestCase):
     def no_dial(self):
         self.assertFalse(select.select([self.target], [], [], 0.1)[0])
 
+
+class Connect(Fixture):
     def test_framing_and_no_dial(self):
         self.start()
         for field in (b"Host: sensitive", b"Content-Length: 0", b"Transfer-Encoding: chunked",
@@ -113,7 +116,8 @@ class Connect(unittest.TestCase):
             self.reject(self.head + field + b"\r\n\r\n", 400)
         self.reject(self.head.replace(b"\r\n", b"\n") + b"\n", 400)
         self.reject(self.head.split(b"Host:")[0] + b"\r\n", 400)
-        self.reject(self.head.replace(b"CONNECT", b"GET") + b"\r\n", 405)
+        self.reject(self.head.replace(b"CONNECT", b"GET") + b"\r\n", 400)
+        self.reject(self.head.replace(b"CONNECT", b"DELETE") + b"\r\n", 405)
         self.reject(self.head.replace(self.addr.encode(), b"127.0.0.1:0") + b"\r\n", 400)
         self.reject(self.head.replace(self.addr.encode(), b"[::1]:8") + b"\r\n", 403)
         self.reject(self.head + b"X: z\r\n" * 64 + b"\r\n", 431)
@@ -233,6 +237,175 @@ class Connect(unittest.TestCase):
         self.assertEqual(client.recv(1), b"")
         self.assertAlmostEqual(time.monotonic() - before, 30, delta=1)
         self.assertEqual(peer.recv(1), b"")
+        self.no_dial()
+
+
+class Forward(Fixture):
+    def request(self, method="GET", path="/", fields=b"", tail=b""):
+        return (f"{method} http://{self.addr}{path} HTTP/1.1\r\nHost: {self.addr}\r\n".encode()
+                + fields + b"\r\n" + tail)
+
+    def exchange(self, wire):
+        client = self.client()
+        client.sendall(wire)
+        peer = self.enterContext(self.target.accept()[0])
+        peer.settimeout(5)
+        head = bytearray()
+        while not head.endswith(b"\r\n\r\n"):
+            byte = peer.recv(1)
+            self.assertTrue(byte)
+            head.extend(byte)
+            self.assertLessEqual(len(head), 16384)
+        return client, peer, head
+
+    def test_nonregular_files(self):
+        fifo = self.root / "pipe"
+        os.mkfifo(fifo)
+        config = self.root / "proxy.conf"
+        config.write_text(
+            f"proxy 1\nlisten http 127.0.0.1:{self.listen[1]}\nallow {self.addr}\npolicy pipe\n"
+        )
+        for path in (fifo, self.root, config):
+            run = subprocess.run([BINARY, "serve", path], capture_output=True, timeout=2)
+            self.assertEqual((run.returncode, run.stdout, run.stderr),
+                             (3, b"", b"invalid proxy configuration\n"))
+        self.no_dial()
+
+    def test_proxy_credentials_rejected_before_dial(self):
+        self.start("direct")
+        for method, fields, tail in (
+            ("GET", b"Proxy-Authorization: sensitive\r\n", b""),
+            ("HEAD", b"pRoXy-AuThOrIzAtIoN: sensitive\r\n", b""),
+            ("POST", b"Connection: Proxy-Authorization\r\nProxy-Authorization: sensitive\r\n"
+                     b"Content-Length: 3\r\n", b"abc"),
+        ):
+            with self.subTest(method=method):
+                self.reject(self.request(method, fields=fields, tail=tail), 400)
+                self.no_dial()
+
+    def test_hops_query_and_one_request(self):
+        self.start("direct")
+        wire = self.request(path="?a=%2F", fields=(
+            b"Connection: X-Private, keep-alive\r\n"
+            b"X-Private: sensitive\r\nAuthorization: origin-only\r\n"
+            b"Keep-Alive: sensitive\r\nProxy-Connection: close\r\n"
+        ), tail=self.request())
+        client, peer, head = self.exchange(wire)
+        self.assertEqual(head, (f"GET /?a=%2F HTTP/1.1\r\nHost: {self.addr}\r\n"
+                                "Authorization: origin-only\r\nConnection: close\r\n\r\n").encode())
+        self.assertFalse(select.select([peer], [], [], 0.1)[0])
+        peer.sendall(b"HTTP/1.1 200 OK\r\nX-Secret: sensitive\r\nConnection: X-Secret\r\n"
+                     b"Proxy-Authenticate: sensitive\r\nProxy-Authorization: sensitive\r\n"
+                     b"Content-Length: 4\r\n\r\npongEXTRA")
+        self.assertEqual(receive(client),
+                         b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong")
+        self.no_dial()
+
+    def test_fragmented_large_post(self):
+        self.start()
+        payload = bytes(range(256)) * 16385
+        fields = f"Content-Length: {len(payload)}\r\n".encode()
+        client, peer, head = self.exchange(self.request("POST", "/a?x=2", fields, payload[:31]))
+        self.assertEqual(head, f"POST /a?x=2 HTTP/1.1\r\nHost: {self.addr}\r\n".encode()
+                         + fields + b"Connection: close\r\n\r\n")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            send = pool.submit(client.sendall, payload[31:] + self.request())
+            time.sleep(0.1)
+            peer.sendall(b"HTTP/1.1 200 ")
+            self.assertEqual(receive(peer, len(payload)), payload)
+            send.result()
+            self.assertFalse(select.select([peer], [], [], 0.1)[0])
+            send = pool.submit(peer.sendall, b"OK\r\n" + fields + b"\r\n" + payload[::-1])
+            time.sleep(0.1)
+            self.assertEqual(receive(client), b"HTTP/1.1 200 OK\r\n" + fields
+                             + b"Connection: close\r\n\r\n" + payload[::-1])
+            send.result()
+        self.no_dial()
+
+    def test_truncated_post(self):
+        self.start()
+        client, peer, _ = self.exchange(self.request("POST", fields=b"Content-Length: 4\r\n", tail=b"ab"))
+        client.shutdown(socket.SHUT_WR)
+        self.assertTrue(receive(client).startswith(b"HTTP/1.1 400 "))
+        self.assertEqual(receive(peer), b"ab")
+        self.no_dial()
+
+    def test_early_final_response(self):
+        self.start()
+        client, peer, _ = self.exchange(self.request("POST", fields=b"Content-Length: 8000000\r\n"))
+        peer.sendall(b"HTTP/1.1 413 Too Large\r\nContent-Length: 0\r\n\r\n")
+        self.assertTrue(receive(client).startswith(b"HTTP/1.1 413 "))
+
+    def test_bodyless_and_close(self):
+        self.start()
+        for method, code, fields in (("HEAD", 200, b"Content-Length: 123\r\n"),
+                                     ("GET", 204, b""), ("GET", 304, b"Content-Length: 123\r\n")):
+            client, peer, head = self.exchange(self.request(method, ""))
+            self.assertTrue(head.startswith(f"{method} / HTTP/1.1\r\n".encode()))
+            prefix = f"HTTP/1.1 {code} Reply\r\n".encode() + fields
+            peer.sendall(prefix + b"\r\nunexpected")
+            self.assertEqual(receive(client), prefix + b"Connection: close\r\n\r\n")
+        client, peer, _ = self.exchange(self.request())
+        peer.sendall(b"HTTP/1.1 200 OK\r\n\r\nbinary\xff")
+        peer.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive(client), b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nbinary\xff")
+
+    def test_chunked(self):
+        self.start()
+        client, peer, _ = self.exchange(self.request())
+        peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+        chunks = b"3\r\none\r\n4\r\n\x00two\r\n0\r\n\r\n"
+        for byte in chunks:
+            peer.sendall(bytes([byte]))
+        self.assertEqual(receive(client), b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                         b"Connection: close\r\n\r\n" + chunks)
+
+    def test_bad_response(self):
+        self.start()
+        for head in (b"101 Switch", b"200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 1",
+                     b"200 OK\r\nContent-Length: 1\r\nContent-Length: 1", b"200 OK\r\nUpgrade: x",
+                     b"204 Empty\r\nContent-Length: 1", b"200 OK\r\nTransfer-Encoding: gzip"):
+            client, peer, _ = self.exchange(self.request())
+            peer.sendall(b"HTTP/1.1 " + head + b"\r\n\r\nsensitive")
+            reply = receive(client)
+            self.assertTrue(reply.startswith(b"HTTP/1.1 502 "))
+            self.assertNotIn(b"sensitive", reply)
+
+    def test_late_errors(self):
+        self.start()
+        for body in (b"X\r\n", b"2\r\na", b"1\r\naXX", b"0\r\nX: test\r\n\r\n",
+                     b"10000000000000000\r\n", b"3\r\none\r\n"):
+            client, peer, _ = self.exchange(self.request())
+            peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + body)
+            peer.shutdown(socket.SHUT_WR)
+            reply = receive(client)
+            self.assertTrue(reply.startswith(b"HTTP/1.1 200 "))
+            self.assertEqual(reply.count(b"HTTP/1.1"), 1)
+            self.assertFalse(reply.endswith(b"0\r\n\r\n"))
+        client, peer, _ = self.exchange(self.request())
+        peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab")
+        peer.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive(client).split(b"\r\n\r\n")[1], b"ab")
+
+    def test_rejection_before_dial(self):
+        self.start()
+        for fields in (b"Transfer-Encoding: chunked", b"Upgrade: websocket", b"Expect: 100-continue",
+                       b"Content-Length: 1", b"Content-Length: 0\r\nContent-Length: 0",
+                       b"Transfer-Encoding: chunked\r\nContent-Length: 0", b"Connection: Host",
+                       b"Connection: content-length", b"Content-Length: +0", b"Host: sensitive"):
+            self.reject(self.request(fields=fields + b"\r\n"), 400)
+        self.reject(self.request("POST"), 400)
+        for path in ("/#fragment", "/bad%0", "/bad\\path"):
+            self.reject(self.request(path=path), 400)
+        for addr in ("127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:01", "127.0.0.1:+1",
+                     "127.0.0.1:", "127.1", "0177.0.0.1", "sensitive@" + self.addr, "[::1%0]:80"):
+            self.reject(self.request().replace(self.addr.encode(), addr.encode()), 400)
+        self.reject(self.request().replace(b"http://", b"https://"), 400)
+        self.reject(self.request().replace(self.addr.encode(), b"127.0.0.1:80", 1), 400)
+        self.no_dial()
+        self.stop()
+        self.start("reject")
+        self.reject(self.request("POST", fields=b"Content-Length: 3\r\n", tail=b"abc"), 403)
         self.no_dial()
 
 
