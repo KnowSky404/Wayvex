@@ -54,7 +54,7 @@ async fn establish(
         Protocol::Socks => (socks::receive(client).await?, Exchange::Tunnel(Vec::new())),
     };
     let Some(&route) = config.routes.get(&requested).filter(|route| {
-        // Local name pins belong to the SOCKS listener, including in mixed mode.
+        // Direct HTTP retains its numeric-only authority contract.
         !matches!(
             (protocol, &requested, route),
             (Protocol::Http, Destination::Name(..), Route::Direct(_))
@@ -87,23 +87,32 @@ async fn establish(
                 _ => 1,
             }),
         })?;
-    let peer_early = match (forward_head, route) {
-        (Some(head), _) => {
-            peer.write_all(&head)
-                .await
-                .map_err(|_| http::Error::Gateway.response().into_bytes())?;
-            Vec::new()
-        }
-        (None, Route::Direct(_)) => Vec::new(),
-        (None, Route::Http(_)) => {
-            http::connect(&mut peer, &requested)
-                .await
-                .map_err(|_| match protocol {
-                    Protocol::Http => http::Error::Gateway.response().into_bytes(),
-                    Protocol::Socks => socks::failure(1),
-                })?
-        }
+    let gateway = || match protocol {
+        Protocol::Http => http::Error::Gateway.response().into_bytes(),
+        Protocol::Socks => socks::failure(1),
     };
+    let mut peer_early = Vec::new();
+    match route {
+        Route::Socks5 { target, .. } => {
+            socks::connect(&mut peer, &Destination::Address(target))
+                .await
+                .map_err(|_| gateway())?;
+        }
+        Route::Socks5h(_) => {
+            socks::connect(&mut peer, &requested)
+                .await
+                .map_err(|_| gateway())?;
+        }
+        Route::Http(_) if forward_head.is_none() => {
+            peer_early = http::connect(&mut peer, &requested)
+                .await
+                .map_err(|_| gateway())?;
+        }
+        Route::Direct(_) | Route::Http(_) => (),
+    }
+    if let Some(head) = forward_head {
+        peer.write_all(&head).await.map_err(|_| gateway())?;
+    }
     Ok((peer, exchange, peer_early))
 }
 

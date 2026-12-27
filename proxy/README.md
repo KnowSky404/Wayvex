@@ -1,7 +1,7 @@
-# HTTP and SOCKS5 to Direct or one HTTP proxy
+# Plaintext proxy listeners and outlets
 
-This build covers the [BAP1 plaintext listeners and BAP2 HTTP outlet](../docs/specs/alpha-runtime.md#ordered-acceptance).
-SOCKS and mixed outlets, TLS and proxy authentication remain pending.
+This build covers the [BAP1 plaintext listeners and BAP2 HTTP and SOCKS outlets](../docs/specs/alpha-runtime.md#ordered-acceptance).
+Mixed outlets, TLS and proxy authentication remain pending.
 Use only on a trusted, isolated host with synthetic data. Any local process
 able to reach this unauthenticated listener can access the allowed ports.
 Do not allow a sensitive service or an endpoint that can forward elsewhere.
@@ -70,7 +70,7 @@ delegates this exact synthetic name and port to the fixture for HTTP or
 SOCKS requests. Configure that fixture with an explicit local mapping.
 Wayvex sends the lowercase name without resolving it and cannot verify
 the upstream's chosen IP. Use numeric grants when local IP enforcement
-is required. A policy Route therefore accepts numeric targets only.
+is required. Policy routes to HTTP or SOCKS5h therefore accept numeric targets only.
 Local SOCKS pins cannot be delegated. No automatic fallback occurs.
 
 For a tunnel Wayvex sends a fresh HTTP/1.1 CONNECT with only the approved
@@ -80,7 +80,36 @@ under RFC 9110 §9.3.6. Bytes following either head are relayed once after
 success. A malformed or unsuccessful CONNECT or a forward 407 fails locally
 without passing on the challenge, replaying the request or trying Direct.
 
-## SOCKS5
+## SOCKS5 and SOCKS5h outlets
+
+For a trusted SOCKS fixture on port 18081, choose one resolution mode.
+The example maps a synthetic name locally without invoking a system resolver.
+
+```text
+proxy 1
+listen mixed 127.0.0.1:1080
+allow origin.test:18080 127.0.0.1
+outlet chosen socks5 127.0.0.1:18081
+default via chosen
+```
+
+- `socks5` sends the pinned IP and requested port. Pins are exact,
+  compiled at startup and available to HTTP and SOCKS clients.
+  For HTTP clients use synthetic names under `.test`. A v1 policy must
+  select the same SOCKS5 candidate for both the name and its pinned IP.
+- For `socks5h`, remove the IP from the allow row and change the outlet
+  kind to `socks5h`. With fixed selection the upstream receives the approved
+  lowercase `.test` name. The fixture must enforce its own local mapping.
+  Neither mode converts an IP literal to a name.
+
+Wayvex offers only method 00, issues one CONNECT and waits for a complete
+successful reply, including the IPv4, IPv6 or domain bound address and
+two-byte port. A zero bound port is allowed. Bound addresses are never
+resolved or used as routing instructions. No client payload or HTTP request
+head is sent until success. Negotiation failure closes the hop and returns
+a local error without exposing upstream bytes or trying another outlet.
+
+## SOCKS5 listener
 
 Both SOCKS spellings use the same [RFC 1928 CONNECT](https://www.rfc-editor.org/rfc/rfc1928.html#section-6)
 subset. Under [method negotiation](https://www.rfc-editor.org/rfc/rfc1928.html#section-3),
@@ -91,7 +120,7 @@ advertise capabilities. No credentials are exchanged. An offer without
 listener requiring authentication must never fall back to no-auth.
 BIND and UDP return 07. Unsupported address types return 08. Policy denial
 returns 02. Success reports the actual local socket address and port of
-the connection to the origin or the HTTP proxy. A setup timeout closes the stream.
+the connection to the origin or the configured proxy. A setup timeout closes the stream.
 
 Use numeric IPv4 or IPv6 destinations from the allowlist. For an owned
 synthetic domain, a SOCKS or mixed listener also accepts a separate entry
@@ -104,8 +133,8 @@ allow origin.test:18080 127.0.0.1
 A pin uses a bare IPv4 or IPv6 address and preserves the requested port.
 Match ASCII host labels case-insensitively. Unmapped names fail without
 DNS. A name entry grants no access by numeric address. If a v1 policy is
-configured, both the name and its pinned IP must independently select
-Direct. The client decides whether it sends a name or an address. The
+configured for Direct, both the name and its pinned IP must independently
+select Direct. The client decides whether it sends a name or an address. The
 listener cannot recover a name already resolved by the client.
 
 ## HTTP
@@ -121,8 +150,9 @@ for Direct remain numeric, even on a mixed listener.
   upgrades. A successful Direct dial or confirmed upstream CONNECT opens a bidirectional tunnel.
 - GET and HEAD accept no body. POST requires one decimal Content-Length.
   Use an absolute HTTP URL such as `http://127.0.0.1:18080/test?x=1`.
-  An omitted port means 80. Wayvex sends the path and query to a Direct
-  origin or an absolute HTTP URL to the HTTP proxy, regenerates Host, and sets Connection to close. Hop
+  An omitted port means 80. Wayvex sends the path and query over Direct
+  and SOCKS, or an absolute HTTP URL to an HTTP proxy. Wayvex regenerates
+  Host and sets Connection to close. Hop
   fields are stripped in both directions. Origin Authorization is
   preserved on forward requests. Never use real secrets on this plaintext
   listener. No pipelining, Expect, request transfer coding or upgrades.
@@ -154,7 +184,11 @@ cargo test --manifest-path proxy/Cargo.toml --frozen
 python3 -B proxy/loopback.py proxy/target/debug/wayvex
 ```
 
-Only the last command uses sockets. It requires Linux, Python 3.11+ and curl with SOCKS support.
+Only the last command uses sockets. It requires Linux, Python 3.11+,
+curl with SOCKS support and strace with permission to trace a child process.
+The DNS test observes only socket creation and connect calls in the synthetic
+proxy process. It verifies one TCP dial to the configured outlet and no
+resolver sockets, then checks the exact SOCKS address on the fixture.
 It creates its own IPv4 and IPv6 loopback endpoints and exercises the built CLI,
 including deadline expiry in real time. Offline tests cover IPv6 syntax,
 every head split, size limits, policy and the shared CLI goldens.

@@ -85,7 +85,7 @@ impl Forward {
     // Render only after route selection, still before opening the socket.
     pub fn head(&self, target: &Destination, route: Route) -> Result<Vec<u8>, Error> {
         let prefix = match route {
-            Route::Direct(_) => String::new(),
+            Route::Direct(_) | Route::Socks5 { .. } | Route::Socks5h(_) => String::new(),
             Route::Http(_) => format!("http://{target}"),
         };
         self.fields.render(format!(

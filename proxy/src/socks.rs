@@ -13,19 +13,58 @@ pub fn failure(status: u8) -> Vec<u8> {
 }
 
 pub fn connected(bound: SocketAddr) -> Vec<u8> {
-    let mut reply = vec![VERSION, 0, 0];
-    match bound.ip() {
-        IpAddr::V4(ip) => {
-            reply.push(1);
-            reply.extend(ip.octets());
+    packet(0, &Destination::Address(bound))
+}
+
+// CONNECT requests and successful downstream replies share the address encoding.
+fn packet(code: u8, address: &Destination) -> Vec<u8> {
+    let mut bytes = vec![VERSION, code, 0];
+    let port = match address {
+        Destination::Address(addr) => {
+            match addr.ip() {
+                IpAddr::V4(ip) => {
+                    bytes.push(1);
+                    bytes.extend(ip.octets());
+                }
+                IpAddr::V6(ip) => {
+                    bytes.push(4);
+                    bytes.extend(ip.octets());
+                }
+            }
+            addr.port()
         }
-        IpAddr::V6(ip) => {
-            reply.push(4);
-            reply.extend(ip.octets());
+        Destination::Name(name, port) => {
+            bytes.extend([3, name.len() as u8]); // Validated LDH name, at most 253 bytes.
+            bytes.extend(name.as_bytes());
+            *port
         }
+    };
+    bytes.extend(port.to_be_bytes());
+    bytes
+}
+
+pub async fn connect(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    target: &Destination,
+) -> io::Result<()> {
+    let invalid = io::ErrorKind::InvalidData;
+    stream.write_all(&[VERSION, 1, 0]).await?;
+    if stream.read_u16().await? != 0x0500 {
+        return Err(invalid.into());
     }
-    reply.extend(bound.port().to_be_bytes());
-    reply
+    stream.write_all(&packet(1, target)).await?;
+    let mut header = [0; 4];
+    stream.read_exact(&mut header).await?;
+    let [VERSION, status, 0, kind] = header else {
+        return Err(invalid.into());
+    };
+    // BND.ADDR is never a new destination. Consume it without resolving it
+    // or reading any following payload, including on a failure reply.
+    read_address(stream, kind).await.map_err(|_| invalid)?;
+    if status != 0 {
+        return Err(invalid.into());
+    }
+    Ok(())
 }
 
 // Read exact fields so bytes coalesced with the request stay in the stream.
@@ -58,6 +97,20 @@ pub async fn receive(
     if command != 1 {
         return Err(failure(7));
     }
+    let target = read_address(stream, kind).await.map_err(failure)?;
+    let port = match &target {
+        Destination::Address(addr) => addr.port(),
+        Destination::Name(_, port) => *port,
+    };
+    if port == 0 {
+        return Err(failure(1));
+    }
+    Ok(target)
+}
+
+// Errors carry only local REP codes. An upstream reply may have a zero port.
+async fn read_address(stream: &mut (impl AsyncRead + Unpin), kind: u8) -> Result<Destination, u8> {
+    let malformed = |_: io::Error| 1u8;
     let ip = match kind {
         1 => IpAddr::V4(Ipv4Addr::from(stream.read_u32().await.map_err(malformed)?)),
         4 => IpAddr::V6(Ipv6Addr::from(stream.read_u128().await.map_err(malformed)?)),
@@ -69,20 +122,14 @@ pub async fn receive(
                 .await
                 .map_err(malformed)?;
             let port = stream.read_u16().await.map_err(malformed)?;
-            if port == 0 {
-                return Err(failure(1));
-            }
             return std::str::from_utf8(&address[..size])
                 .ok()
                 .and_then(|name| Destination::name(name, port))
-                .ok_or_else(|| failure(8));
+                .ok_or(8);
         }
-        _ => return Err(failure(8)),
+        _ => return Err(8),
     };
     let port = stream.read_u16().await.map_err(malformed)?;
-    if port == 0 {
-        return Err(failure(1));
-    }
     Ok(Destination::Address(SocketAddr::new(ip, port)))
 }
 
@@ -131,6 +178,46 @@ mod tests {
             drop(server);
             let mut extra = Vec::new();
             assert_eq!(client.read_to_end(&mut extra).await.unwrap(), 0);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn complete_bound_address_required_before_relay() {
+        let target = Destination::authority("a.test:443").unwrap();
+        for reply in [
+            &[5, 0, 0, 1, 127, 0, 0, 1, 0, 0][..],
+            &[
+                5, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0,
+            ],
+            b"\x05\x00\x00\x03\x06b.test\x00\x00",
+        ] {
+            for end in 0..=reply.len() {
+                let (mut client, mut server) = tokio::io::duplex(1);
+                let upstream = async {
+                    let mut greeting = [0; 3];
+                    server.read_exact(&mut greeting).await.unwrap();
+                    assert_eq!(greeting, [5, 1, 0]);
+                    server.write_all(&[5, 0]).await.unwrap();
+                    let mut req = [0; 13];
+                    server.read_exact(&mut req).await.unwrap();
+                    assert_eq!(&req, b"\x05\x01\x00\x03\x06a.test\x01\xbb");
+                    server.write_all(&reply[..end]).await.unwrap();
+                    if end == reply.len() {
+                        server.write_u8(0xff).await.unwrap();
+                    }
+                    server.shutdown().await.unwrap();
+                };
+                let downstream = async {
+                    assert_eq!(
+                        connect(&mut client, &target).await.is_ok(),
+                        end == reply.len()
+                    );
+                    if end == reply.len() {
+                        assert_eq!(client.read_u8().await.unwrap(), 0xff);
+                    }
+                };
+                tokio::join!(upstream, downstream);
+            }
         }
     }
 }

@@ -60,9 +60,9 @@ class Fixture(unittest.TestCase):
         )
         self.launch(conf)
 
-    def launch(self, conf):
+    def launch(self, conf, prefix=()):
         self.process = subprocess.Popen(
-            [BINARY, "serve", conf], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            [*prefix, BINARY, "serve", conf], stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         self.addCleanup(self.stop)
         self.assertTrue(select.select([self.process.stderr], [], [], 5)[0])
@@ -625,20 +625,20 @@ class Socks(Fixture):
         self.no_dial()
 
 
-class HttpOutlet(Fixture):
+class OutletFixture(Fixture):
     def setUp(self):
         super().setUp()
         self.proxy = self.enterContext(listen())
         self.spare = self.enterContext(listen())
 
-    def route(self, allowed=None, policy=None, mapped=True):
+    def route(self, allowed=None, policy=None, mapped=True, kind="http", prefix=()):
         conf = self.root / "proxy.conf"
         host, port = self.proxy.getsockname()[:2]
         endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
         rows = ["proxy 1", "listen mixed %s:%d" % self.listen, f"allow {allowed or self.addr}",
                 "outlet spare http %s:%d" % self.spare.getsockname()]
         if mapped:
-            rows.append(f"outlet chosen http {endpoint}")
+            rows.append(f"outlet chosen {kind} {endpoint}")
         if policy:
             (self.root / "p").write_text(
                 f"wayvex 1 100 10\ncandidate chosen {policy}\ncandidate spare route 100 up\n"
@@ -648,7 +648,7 @@ class HttpOutlet(Fixture):
         else:
             rows.append("default via chosen")
         conf.write_text("\n".join(rows))
-        self.launch(conf)
+        self.launch(conf, prefix)
 
     def upstream(self, expected):
         peer = self.enterContext(self.proxy.accept()[0])
@@ -659,6 +659,8 @@ class HttpOutlet(Fixture):
     def no_more(self):
         self.assertFalse(select.select([self.target, self.proxy, self.spare], [], [], 0.1)[0])
 
+
+class HttpOutlet(OutletFixture):
     def test_policy_post_through_owned_proxy(self):
         self.route(policy="route 100 up")
         client = self.client()
@@ -786,6 +788,168 @@ class HttpOutlet(Fixture):
         self.assertTrue(receive(client).startswith(b"HTTP/1.1 504 "))
         self.assertEqual(receive(peer), b"")
         self.no_more()
+
+
+class SocksOutlet(OutletFixture):
+    HELLO = b"\x05\x01\x00"
+    CONNECT = b"\x05\x01\x00"
+    BOUND = b"\x05\x00\x00\x01" + bytes(6)
+
+    def negotiate(self, address=None):
+        peer = self.upstream(self.HELLO)
+        peer.sendall(b"\x05\x00")
+        request = self.CONNECT + (address or b"\x01\x7f\x00\x00\x01")
+        request += self.target.getsockname()[1].to_bytes(2, "big")
+        self.assertEqual(receive(peer, len(request)), request)
+        return peer
+
+    def test_pin_and_remote_dns(self):
+        # Trace only socket creation and connect on this fixture's child.
+        # No payload capture. Exactly one listener and one TCP hop per run.
+        port = self.target.getsockname()[1]
+        name = f"origin.test:{port}"
+        for kind, pin, wire in (("socks5", " 127.0.0.1", b"\x01\x7f\x00\x00\x01"),
+                                ("socks5h", "", b"\x03\x0borigin.test")):
+            trace = self.root / kind
+            self.route(name + pin, kind=kind,
+                       prefix=("strace", "-D", "-f", "-qq", "-e", "trace=socket,connect", "-o", trace))
+            self.reject(self.head + b"\r\n", 403)
+            self.reject(self.head.replace(self.addr.encode(), b"unknown.test:1") + b"\r\n", 403)
+            client = self.client()
+            client.sendall(f"POST http://ORIGIN.test:{port}/a?q=1 HTTP/1.1\r\nHost: {name}\r\n"
+                           "Connection: Foo\r\nFoo: sensitive\r\nContent-Length: 4\r\n\r\ndata".encode())
+            peer = self.negotiate(wire)
+            peer.sendall(self.BOUND[:-1])
+            self.assertFalse(select.select([client, peer], [], [], 0.05)[0])
+            peer.sendall(self.BOUND[-1:])
+            request = (f"POST /a?q=1 HTTP/1.1\r\nHost: {name}\r\n"
+                       "Content-Length: 4\r\nConnection: close\r\n\r\ndata").encode()
+            self.assertEqual(receive(peer, len(request)), request)
+            reply = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong"
+            peer.sendall(reply + b"extra")
+            self.assertEqual(receive(client), reply)
+            self.no_more()
+            self.stop()
+            calls = trace.read_text().splitlines()
+            sockets = [line for line in calls if "socket(" in line]
+            connects = [line for line in calls if "connect(" in line]
+            self.assertEqual(len(sockets), 2, calls)
+            self.assertTrue(all("socket(AF_INET, SOCK_STREAM" in line for line in sockets), calls)
+            self.assertEqual(len(connects), 1, calls)
+            self.assertIn(f"sin_port=htons({self.proxy.getsockname()[1]})", connects[0])
+            self.assertIn('inet_addr("127.0.0.1")', connects[0])
+
+    def test_socks_client_and_policy(self):
+        port = self.target.getsockname()[1]
+        name = f"origin.test:{port}"
+        for kind, pin, policy, expected in (
+                ("socks5", " 127.0.0.1", "route 100 up", b"\x01\x7f\x00\x00\x01"),
+                ("socks5h", "", None, b"\x03\x0borigin.test")):
+            self.route(name + pin, policy=policy, kind=kind)
+            client = self.client()
+            client.sendall(self.HELLO + self.CONNECT + b"\x03\x0bOrigin.test" + port.to_bytes(2, "big") + b"early")
+            self.assertEqual(receive(client, 2), b"\x05\x00")
+            peer = self.negotiate(expected)
+            peer.sendall(b"\x05\x00\x00\x03\x0abound.test\x00")
+            self.assertFalse(select.select([client, peer], [], [], 0.1)[0])
+            peer.sendall(b"\x00\xffserver")
+            self.assertEqual(receive(client, 10)[:4], self.BOUND[:4])
+            self.assertEqual(receive(client, 7), b"\xffserver")
+            self.assertEqual(receive(peer, 5), b"early")
+            peer.shutdown(socket.SHUT_WR)
+            self.assertEqual(receive(client), b"")
+            client.sendall(b"last")
+            client.shutdown(socket.SHUT_WR)
+            self.assertEqual(receive(peer), b"last")
+            self.no_more()
+            self.stop()
+
+    def test_ipv6_duplex(self):
+        self.proxy = self.enterContext(listen("::1"))
+        self.target = self.enterContext(listen("::1"))
+        addr = f"[::1]:{self.target.getsockname()[1]}"
+        self.route(addr, kind="socks5h")
+        client = self.client()
+        client.sendall(self.head.replace(self.addr.encode(), addr.encode()) + b"\r\nearly")
+        peer = self.negotiate(b"\x04" + bytes(15) + b"\x01")
+        peer.sendall(b"\x05\x00\x00\x04" + bytes(17))
+        self.assertFalse(select.select([client, peer], [], [], 0.05)[0])
+        peer.sendall(b"\x00first")
+        self.assertEqual(receive(client, len(OK)+5), OK + b"first")
+        self.assertEqual(receive(peer, 5), b"early")
+        data = bytes(range(256)) * 32768
+        reverse = data[::-1]
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            uploads = [pool.submit(client.sendall, data), pool.submit(peer.sendall, reverse)]
+            time.sleep(0.05)
+            sent = pool.submit(receive, peer, len(data))
+            self.assertEqual(receive(client, len(reverse)), reverse)
+            self.assertEqual(sent.result(), data)
+            for upload in uploads:
+                upload.result()
+        client.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive(peer), b"")
+        peer.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive(client), b"")
+        self.no_more()
+
+    def test_denied_or_unmapped(self):
+        name = f"origin.test:{self.target.getsockname()[1]}"
+        for kind, allowed, policy, mapped in (
+                ("socks5h", name, "route 100 up", True),
+                ("socks5", name + " 127.0.0.1", "reject", True),
+                ("socks5", name + " 127.0.0.1", "route 100 up", False)):
+            self.route(allowed, policy, mapped, kind)
+            self.reject(self.head.replace(self.addr.encode(), name.encode()) + b"\r\n", 403)
+            self.no_more()
+            self.stop()
+
+    def test_bad_method_or_reply(self):
+        self.route(kind="socks5")
+        cases = [b"\x04\x00\x00\x01", b"\x05\x00\x01\x01", b"\x05\x00\x00\x02",
+                 b"\x05\x00\x00\x03\x00\x00\x00", b"\x05\x00\x00\x03\x03a\x00b\x01\x02",
+                 b"\x05\x00\x00\x03\x05abc", self.BOUND[:-1]]
+        cases += [bytes([5, rep]) + self.BOUND[2:] for rep in (*range(1, 10), 255)]
+        methods = (b"\x04\x00", b"\x05\xff", b"\x05\x02", b"\x05\x01", b"\x05")
+        for wire in [*methods, *cases]:
+            client = self.client()
+            client.sendall(self.head + b"\r\nsensitive")
+            peer = self.upstream(self.HELLO) if wire in methods else self.negotiate()
+            peer.sendall(wire)
+            peer.shutdown(socket.SHUT_WR)
+            reply = receive(client)
+            self.assertTrue(reply.startswith(b"HTTP/1.1 502 "), (wire, reply))
+            self.assertNotIn(b"sensitive", reply)
+            self.assertEqual(receive(peer), b"")
+        self.no_more()
+
+    def test_failure_is_local_for_socks_client(self):
+        self.route(kind="socks5h")
+        client = self.client()
+        port = self.target.getsockname()[1]
+        client.sendall(self.HELLO + self.CONNECT + b"\x01\x7f\x00\x00\x01"
+                       + port.to_bytes(2, "big") + b"early")
+        self.assertEqual(receive(client, 2), b"\x05\x00")
+        peer = self.negotiate()
+        peer.sendall(b"\x05\x05\x00\x03\x09sensitive\x01\x02")
+        self.assertEqual(receive(client, 10), b"\x05\x01\x00\x01" + bytes(6))
+        self.assertEqual(receive(peer), b"")
+        self.no_more()
+
+    def test_timeout_and_stop(self):
+        self.route(kind="socks5h")
+        for cancel in (False, True):
+            client = self.client()
+            client.sendall(self.head + b"\r\npayload")
+            peer = self.negotiate()
+            peer.sendall(self.BOUND[:-1])
+            if cancel:
+                self.stop()
+                self.assertEqual(receive(client), b"")
+            else:
+                self.assertTrue(receive(client).startswith(b"HTTP/1.1 504 "))
+            self.assertEqual(receive(peer), b"")
+            self.no_more()
 
 
 if __name__ == "__main__":
