@@ -9,6 +9,9 @@ Its A01–A04, S0 and S1 belong to future REALITY work. They remain unchanged
 in substance and do not gate this profile. No TUN, UDP, BIND, interception,
 MITM, VLESS, REALITY, peer engine, fallback or system routing changes.
 
+The [Alpha.2 DNS proposal](alpha2-dns.md) describes a separate opt-in
+extension. Existing configurations keep this contract.
+
 ## One connection
 
 Proposed opt-in invocation on an isolated host with trusted local users
