@@ -1,0 +1,93 @@
+# Wayvex 0.2.0-alpha.1 · unsigned test candidate
+
+Use only on an isolated, trusted Linux x86-64 GNU host. The checked build
+uses Debian 13, glibc 2.41, libgcc_s and the system dynamic loader.
+No installer, public service, Windows, macOS or mobile support is claimed.
+This preview carries no signature or release approval.
+
+## Check and run
+
+Obtain the expected archive SHA-256 separately from the review handoff.
+Compare it before unpacking into a fresh private directory. From the
+extracted top level run the following commands.
+
+```sh
+sha256sum -c SHA256SUMS
+./offline/wayvex --help
+./wayvex --help
+```
+
+Both binaries support offline validate and explain with unchanged v1
+policy semantics and exit codes. The help text remains the offline CLI
+contract. The default source build produces the offline binary. Only the
+opt-in binary at the archive root adds `serve FILE`.
+
+For a minimal test choose two unused loopback ports. In a separate
+terminal serve a fresh directory containing only a synthetic text file.
+
+```sh
+scratch=$(mktemp -d)
+printf 'Wayvex loopback OK\n' > "$scratch/check.txt"
+python3 -m http.server 18080 --bind 127.0.0.1 --directory "$scratch"
+```
+
+Save the following as `proxy.conf` beside the archive binary.
+
+```text
+proxy 1
+listen mixed 127.0.0.1:1080
+allow 127.0.0.1:18080
+default direct
+```
+
+Start `./wayvex serve proxy.conf`. After `proxy ready`, try both branches
+from another terminal. Each must return the same test line.
+
+```sh
+curl -q --noproxy '' --proxy http://127.0.0.1:1080 http://127.0.0.1:18080/check.txt
+curl -q --noproxy '' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/check.txt
+```
+
+## Boundaries
+
+- Only explicitly allowed, owned loopback endpoints are in scope. Keep
+  all local users trusted. The example has no authentication. Never
+  grant a sensitive service or a fixture that can forward elsewhere.
+- Listeners accept HTTP, HTTPS, SOCKS5, the SOCKS5h wire alias or mixed
+  plaintext HTTP and SOCKS. Choose Direct or one named HTTP, HTTPS,
+  SOCKS5 or SOCKS5h outlet. Mixed outlets explicitly fix one plaintext
+  member. No probes, failover, ambient DNS or system routing changes.
+- HTTP/1.1 supports one GET, HEAD or fixed-length POST, or an opaque
+  CONNECT tunnel. HTTP to Direct requires numeric destinations. Local
+  names need explicit pins. Only approved synthetic names may be delegated
+  to an owned fixture with its own local mapping. No general Internet
+  forwarding, interception, TUN, UDP, BIND, VLESS or REALITY.
+- HTTPS secures the proxy hop with TLS 1.3. Configure certificate, key,
+  explicit roots and peer name or IP as appropriate. No destination TLS
+  termination. Use Basic only on HTTPS. SOCKS passwords cross the trusted
+  loopback hop in cleartext. Use temporary synthetic values only. Private
+  files require Linux procfs, process ownership, a single link and mode
+  0400 or 0600. Never place credentials in arguments or the configuration.
+- See the included PROXY.md for the exact grammar and limits. Repository
+  links and source test commands there refer to the full checkout.
+  BUILD.json identifies the source tree, version, target and binary
+  digests. REGISTRY.json inventories locked crates and build membership.
+
+## Recovery and source
+
+Stop both test processes with Ctrl-C, remove any explicit client proxy
+setting and discard temporary credentials. Restore the previous reviewed
+binary with its matching configuration. Use `./offline/wayvex` for
+offline-only work. Keep a listener stopped when required authentication
+is unavailable. No service installation or host configuration is needed.
+
+The archive includes Wayvex source for both release binaries under
+`source/`, licensed under Mozilla Public License 2.0. See LICENSE for
+terms, including the source availability and modification requirements.
+The included source is the release module set from Cargo dep-info. Use
+the full reviewed Git tree for development and tests. With Rust 1.100.1,
+the native prerequisites and the locked Cargo cache, build from `source/`
+using `cargo build --release --frozen` for offline and
+`cargo build --release --frozen --manifest-path proxy/Cargo.toml` for the
+proxy. Third-party terms and acknowledgments are in notices/ and
+DEPENDENCIES.md. The archive includes no registry source cache.

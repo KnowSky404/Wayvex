@@ -1,0 +1,100 @@
+# BAP5 · unsigned Linux candidate
+
+This procedure packages the [first Alpha](ALPHA.md). The default build
+is still offline. Cargo builds the explicit proxy separately with the
+same version. Run the [release preflight](../docs/releases.md#read-only-preflight)
+and verify the full Git SHA-256 IDs first. Stop on stale refs, failing
+checks or an unexplained difference. Release requires the reviewed,
+integrated revision and separate authorization.
+
+## Inputs
+
+- Use trusted, complete and quiescent Linux x86-64 GNU worktrees. Keep
+  Cargo configuration, outputs and overrides out of the checkout and
+  its ancestors. Use simple absolute paths without whitespace, colons
+  or equals signs. No global target directory is required.
+- Verify Rust 1.100.1, Cargo and the native standard library against
+  [the official distribution manifest](https://static.rust-lang.org/dist/channel-rust-1.100.1.toml).
+  Record SHA-256 for the manifest, installed tools and downloaded
+  components. The reference host uses Debian 13, GCC 14.2, binutils
+  2.44, glibc 2.41 and Python 3.12.14. Record actual compiler, linker,
+  archiver, system libraries and compression versions. A match on this
+  host makes no claim for different hosts or compilers.
+- Use the prefetched default crates.io sparse registry described in
+  [the proxy build instructions](README.md#build-and-run). Check all
+  archives, active features, RustSec, vendor records and license texts
+  as described in [the dependency record](DEPENDENCIES.md).
+  No fetching is part of the package script.
+
+## Two builds
+
+Set `CANDIDATE` to the verified commit ID and `CACHE` to the absolute
+path of the prefetched Cargo home. From the repository root run
+
+```sh
+set -eu
+work=$(mktemp -d)
+for side in first second
+do
+  git worktree add --detach "$work/$side" "${CANDIDATE:?}"
+  (cd "$work/$side" && python3 -B scripts/package_alpha.py "${CACHE:?}" "$work/$side-out")
+done
+name=wayvex-0.2.0-alpha.1-x86_64-unknown-linux-gnu
+for file in target/release/wayvex offline/release/wayvex "$name.tar.gz"
+do
+  cmp "$work/first-out/$file" "$work/second-out/$file"
+  sha256sum "$work/first-out/$file"
+done
+```
+
+Each invocation requires a new output directory. It copies only the
+sparse index and verified lock archives into a new Cargo home. It builds
+both targets with `--release --frozen` in a minimal environment. Rust
+and C map private build paths at compile time.
+
+In the proxy workspace Cargo 1.100.1 also hashes the absolute path of
+the parent dependency into both local crate identities. Different
+worktrees produced different symbols even with rustc path remapping.
+For this frozen graph only, [the proxy build wrapper](../scripts/alpha_rustc.py)
+replaces the single Cargo `-C metadata` value for each local crate with
+its unique package name and version before invoking the same compiler.
+All registry and native inputs keep their original flags. Repeat the
+review on any dependency, workspace or compiler change. The offline
+build does not use the wrapper.
+
+The archive uses sorted
+regular files with fixed modes, zero timestamps and numeric ownership.
+No executable is rewritten after linking. The independently recorded
+commit and parents belong in the review handoff. BUILD.json uses the
+tree ID so equivalent merge commits can reproduce identical bytes.
+
+## Verify and exercise
+
+Check the package inventory before extraction. Reject unexpected paths,
+links, duplicates, test data, configuration, credentials and build caches.
+In a fresh private directory unpack only the verified local archive.
+
+```sh
+mkdir "$work/check"
+tar -xzf "$work/first-out/$name.tar.gz" -C "$work/check"
+candidate="$work/check/$name"
+(cd "$candidate" && sha256sum -c SHA256SUMS)
+cmp "$candidate/wayvex" "$work/first-out/target/release/wayvex"
+cmp "$candidate/offline/wayvex" "$work/first-out/offline/release/wayvex"
+version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate/BUILD.json")
+python3 -B scripts/check_release.py --tag v0.2.0-alpha.1 --artifact-version "$version"
+python3 -B scripts/test_package_alpha.py
+```
+
+Confirm the tree, binary names, ELF machine, dynamic dependencies, locks,
+AWS-LC static library hash and exact sources. Compare REGISTRY.json to the
+lock and actual Cargo build graph. Verify all referenced notices against
+the archives, including AWS-LC and fiat-crypto, Rust library notices and
+the MPL source offer. Record hashes and sizes outside the package.
+
+Run the [complete acceptance plan](ACCEPTANCE.md) with the extracted
+`wayvex` as the binary argument to all four Python commands. Check help,
+validate and explain on both binaries. Verify that `offline/wayvex`
+rejects `serve`. Follow the [recovery steps](ALPHA.md#recovery-and-source)
+and repeat all affected checks on any changed input. Do not tag, sign,
+publish or deploy as part of this procedure.
