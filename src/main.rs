@@ -204,7 +204,7 @@ fn print_trace<'a>(
     }
 }
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).take(8).collect();
     match run(&args) {
         Ok(code) => ExitCode::from(code),

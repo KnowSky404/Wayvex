@@ -7,6 +7,7 @@ const POLICY: &str = "tests/fixtures/policy.wvx";
 
 fn check(args: &[&str], code: i32, expected: &str) {
     let output = Command::new(env!("CARGO_BIN_EXE_wayvex"))
+        .current_dir(std::path::Path::new(file!()).parent().unwrap().join(".."))
         .args(args)
         .output()
         .unwrap();

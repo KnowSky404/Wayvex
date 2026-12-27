@@ -2,11 +2,13 @@
 
 Wayvex is a standalone, headless Rust routing core developed independently
 of Ordo. It evaluates local policy snapshots and synthetic health data offline.
-Decisions are descriptive only. Wayvex never resolves names, contacts an
-endpoint or changes system routes.
+The default build only describes decisions. It never resolves names,
+contacts an endpoint or changes system routes.
 
-The [first Alpha proposal](docs/specs/alpha-runtime.md) adds an opt-in TCP
-proxy. The current executable remains offline.
+The separate [opt-in proxy build](proxy/README.md) implements the first
+[Alpha](docs/specs/alpha-runtime.md) slice. It accepts HTTP/1.1 CONNECT
+and opens one Direct TCP tunnel to an allowed numeric loopback endpoint.
+Use it only in an isolated, trusted test environment.
 
 ## Build and verify
 
