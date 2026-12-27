@@ -13,6 +13,20 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
+## Initial Alpha candidate
+
+The proposed version 0.2.0-alpha.1 adds compatible functionality during
+initial development. It outranks 0.1.0 and precedes 0.2.0. The first
+candidate adds an opt-in TCP proxy build. The default offline build still
+has its original commands and v1 contract. Both manifests and all three
+local lock entries must agree. Both binaries belong to one release unit.
+There is no policy or configuration migration for offline users.
+
+For this candidate run the [package procedure](../proxy/PACKAGING.md) after
+the read-only preflight. The [Alpha scope and recovery guide](../proxy/ALPHA.md)
+describes the exact platform and limitations. A provisional merge run
+cannot replace verification of the actual integrated revision.
+
 ## Choose the version manually
 
 The public contract covers the commands and arguments in the [README](../README.md),
@@ -71,10 +85,10 @@ missing base or shallow history fails the check.
 
 Before any separately authorized tag, verify the actual proposed spelling
 even when the source version has not changed. For example, this dry run
-uses the initial source version and creates no ref.
+uses the Alpha candidate version and creates no ref.
 
 ```sh
-python3 -B scripts/check_release.py --tag v0.1.0
+python3 -B scripts/check_release.py --tag v0.2.0-alpha.1
 ```
 
 - Use exactly `v<VERSION>` for Git tags. Only tags take the lowercase
@@ -165,7 +179,7 @@ or `target/release/wayvex` in the default native Cargo layout.
 
 ```sh
 python3 -B scripts/test_report_build.py
-python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.1.0
+python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.1
 ```
 
 The reporter writes one deterministic JSON line to stdout.
@@ -196,7 +210,7 @@ canonical report intact outside the checkout.
 
 ```sh
 python3 -B scripts/test_recheck_build.py
-python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.1.0 < saved.json
+python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.1 < saved.json
 ```
 
 Exit 0 means the local report still matches byte for byte. The version

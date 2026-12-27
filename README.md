@@ -18,6 +18,10 @@ require [Basic over HTTPS or SOCKS username/password](proxy/README.md#hop-authen
 SOCKS credentials are cleartext. Use ephemeral synthetic credentials only
 in an isolated, trusted test environment.
 
+The proposed [0.2.0-alpha.1 candidate](proxy/ALPHA.md) is for isolated
+Linux x86-64 testing. [Build and verification instructions](proxy/PACKAGING.md)
+cover both the opt-in proxy and the default offline CLI.
+
 ## Build and verify
 
 Use a native linker and [rustup](https://rustup.rs/). From the repository

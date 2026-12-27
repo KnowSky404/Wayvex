@@ -79,15 +79,47 @@ The separate TLS fixtures used Python 3.12.14, Python ssl with OpenSSL
 3.5.8, cryptography 50.0.0 and curl 8.14.1 with OpenSSL 3.5.7. These
 test tools are outside the shipped dependency graph.
 
+## Candidate advisory review
+
+The 2026-12-27 BAP5 source review checked all 51 registry packages,
+including 19 entries outside this Linux build. The cached sparse index
+agreed with the lock checksums and showed no yanked selection. All 35
+non-withdrawn RustSec entries for these crate names at the snapshot above
+had a matching patched or unaffected range. This includes Tokio 0384 and
+0386, fixed on the selected line before 1.55.0.
+
+The review also checked public repository advisories for the 34 GitHub
+projects identified by the package manifests, Rust and AWS-LC. The 40
+returned records include unrelated packages in shared repositories.
+The GitLab dunce release feed returned no entries. It provides less
+information than a dedicated advisory feed. In particular, compare
+
+- [AWS-LC 5.16.0](https://github.com/aws/aws-lc/security/advisories/GHSA-h63c-583w-4qfw)
+  from the locked native header with the 5.7.0 fix, and
+  [aws-lc-rs](https://github.com/aws/aws-lc-rs/security/advisories/GHSA-xv35-xp83-5wrf)
+  with the fixes in 1.18.1 and aws-lc-sys 0.45.0.
+- [Rustls](https://github.com/rustls/rustls/security/advisories)
+  0.23.49 against 0.23.46 on the stable line, and
+  [webpki](https://github.com/rustls/webpki/security/advisories)
+  0.103.17 against the listed 0.103 fixes and RustSec 0382.
+- [Tokio](https://github.com/tokio-rs/tokio/security/advisories/GHSA-5wjr-9356-4wc8)
+  1.55.0 against 1.54.1.
+
+No reviewed record identified an affected selection. Coverage depends on
+published reports, version mappings and snapshot date. Recheck at the
+integrated release revision and on any dependency or build change.
+
 ## Notices before distribution
 
 Keep Wayvex under MPL-2.0 and provide corresponding source information.
 Collect actual copyright, permission and disclaimer texts from each
-distributed package. This inventory is for source review. A final
-artifact-specific notice bundle and review are still required.
+distributed package. The candidate packager includes the Linux
+build inputs' license files, the Rust standard library notices, the root
+MPL and the corresponding release sources. Independently check each
+archive and its actual dependency inventory before distribution.
 
 - Most Linux Rust packages offer MIT. Preserve those notices and the
-  Unicode-3.0 terms for unicode-ident. Use MIT-0 for dunce, BSD-3-Clause
+  Unicode-3.0 terms for unicode-ident. Use the packaged CC0-1.0 for dunce, BSD-3-Clause
   for subtle and ISC for rustls-webpki and untrusted.
 - Preserve the aws-lc-rs LICENSE and both the aws-lc-sys LICENSE and
   aws-lc/LICENSE in full, including inherited notices. These include
