@@ -1,6 +1,8 @@
 mod auth;
 mod config;
 mod http;
+#[cfg(test)]
+mod lifecycle;
 #[path = "../../src/main.rs"]
 mod offline;
 mod relay;
@@ -294,8 +296,16 @@ fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
 
 async fn serve(config: Config) -> io::Result<()> {
     let stop = shutdown_signal()?;
-    tokio::pin!(stop);
     let listener = TcpListener::bind(config.listen).await?;
+    serve_on(listener, config, stop).await
+}
+
+async fn serve_on(
+    listener: TcpListener,
+    config: Config,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
+    tokio::pin!(stop);
     let config = Arc::new(config);
     let (cancel, pending) = watch::channel(());
     let mut sessions = JoinSet::new();

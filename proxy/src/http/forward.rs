@@ -273,6 +273,42 @@ async fn chunks(
 mod tests {
     use super::*;
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn every_forward_head_split_preserves_framing_and_tail() {
+        let request =
+            b"POST http://[::1]:80/a?q HTTP/1.1\r\nHost: [::1]\r\nContent-Length: 4\r\n\r\n";
+        let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n";
+        let body = b"\x00\xff\r\n";
+        for head in [request.as_slice(), reply.as_slice(), crate::http::OK] {
+            let wire = [head, body].concat();
+            for split in 0..=wire.len() {
+                let (first, second) = wire.split_at(split);
+                let mut input = first.chain(second);
+                let Ok((raw, mut early)) = read_head(&mut input).await else {
+                    panic!("head split {split}")
+                };
+                assert_eq!(raw, head);
+                if head == request {
+                    let Ok((dest, crate::Exchange::Forward(parsed))) =
+                        crate::http::parse(&raw, early, None)
+                    else {
+                        panic!("request split {split}")
+                    };
+                    assert_eq!(dest, Destination::authority("[::1]:80").unwrap());
+                    assert_eq!(parsed.fields.length, Some(4));
+                    early = parsed.early;
+                } else if head == reply {
+                    let Ok((rendered, Body::Stream(Some(4)))) = response(&raw, false, false) else {
+                        panic!("response split {split}")
+                    };
+                    assert_eq!(rendered, reply);
+                }
+                input.read_to_end(&mut early).await.unwrap();
+                assert_eq!(early, body);
+            }
+        }
+    }
+
     #[test]
     fn numeric_port_and_path_boundaries() {
         for (url, addr, path) in [

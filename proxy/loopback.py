@@ -6,6 +6,7 @@ import os
 import pathlib
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -15,6 +16,11 @@ import unittest
 
 BINARY = pathlib.Path(sys.argv.pop(1)).resolve()
 OK = b"HTTP/1.1 200 Connection Established\r\n\r\n"
+
+
+def authority(address):
+    host, port = address[:2]
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def listen(host="127.0.0.1"):
@@ -60,7 +66,12 @@ class Fixture(unittest.TestCase):
         )
         self.launch(conf)
 
-    def launch(self, conf, prefix=()):
+    def launch(self, conf, trace=None):
+        # Keep strace attached as the parent so we can wait for both processes
+        # and the completed trace, even on hosts whose PID 1 does not reap.
+        prefix = () if trace is None else (
+            "strace", "-f", "-qq", "--kill-on-exit", "-e", "trace=socket,connect,accept4", "-o", trace)
+        self.tracee = None
         self.process = subprocess.Popen(
             [*prefix, BINARY, "serve", conf], stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
@@ -68,13 +79,33 @@ class Fixture(unittest.TestCase):
         self.assertTrue(select.select([self.process.stderr], [], [], 5)[0])
         self.assertTrue(self.process.stderr.readline() == b"proxy ready\n")
 
+        self.pid = self.process.pid
+        if trace is not None:
+            # The first traced socket is the listener. Verify parentage
+            # and keep a stable handle to signal only this owned tracee.
+            self.pid = int(trace.read_text().split()[0])
+            handle = os.pidfd_open(self.pid)
+            try:
+                status = pathlib.Path(f"/proc/{self.pid}/status").read_text().splitlines()
+                self.assertIn(f"PPid:\t{self.process.pid}", status)
+            except BaseException:
+                os.close(handle)
+                raise
+            self.tracee = handle
+
     def stop(self):
         if self.process is None:
             return
         proc = self.process
         self.process = None
         try:
-            proc.terminate()
+            if self.tracee is None:
+                proc.terminate()
+            else:
+                try:
+                    signal.pidfd_send_signal(self.tracee, signal.SIGTERM)
+                finally:
+                    os.close(self.tracee)
             self.assertEqual(proc.wait(4), 0)
             self.assertFalse(bool(proc.stderr.read()))
             self.assertFalse(bool(proc.stdout.read()))
@@ -633,7 +664,7 @@ class OutletFixture(Fixture):
         self.proxy = self.enterContext(listen())
         self.spare = self.enterContext(listen())
 
-    def route(self, allowed=None, policy=None, mapped=True, kind="http", prefix=()):
+    def route(self, allowed=None, policy=None, mapped=True, kind="http", trace=None):
         conf = self.root / "proxy.conf"
         host, port = self.proxy.getsockname()[:2]
         endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
@@ -651,7 +682,7 @@ class OutletFixture(Fixture):
         else:
             rows.append("default via chosen")
         conf.write_text("\n".join(rows))
-        self.launch(conf, prefix)
+        self.launch(conf, trace)
 
     def upstream(self, expected):
         peer = self.enterContext(self.proxy.accept()[0])
@@ -815,7 +846,7 @@ class SocksOutlet(OutletFixture):
                                 ("socks5h", "", b"\x03\x0borigin.test")):
             trace = self.root / kind
             self.route(name + pin, kind=kind,
-                       prefix=("strace", "-D", "-f", "-qq", "-e", "trace=socket,connect", "-o", trace))
+                       trace=trace)
             self.reject(self.head + b"\r\n", 403)
             self.reject(self.head.replace(self.addr.encode(), b"unknown.test:1") + b"\r\n", 403)
             client = self.client()

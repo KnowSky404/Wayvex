@@ -304,9 +304,10 @@ python3 -B proxy/https_loopback.py proxy/target/debug/wayvex
 python3 -B proxy/auth_loopback.py proxy/target/debug/wayvex
 ```
 
-The two Python commands use owned loopback sockets. Use Linux, Python 3.11+,
-curl with SOCKS support and strace with permission to trace a child process.
-The DNS test observes only socket creation and connect calls in the synthetic
+The three Python commands use owned loopback sockets. Use Linux, Python 3.11+,
+curl with SOCKS support, procfs, pidfds and strace with `--kill-on-exit`
+and permission to trace a child process.
+The DNS test observes socket creation, accept and connect calls in the synthetic
 proxy process. It verifies one TCP dial to the configured outlet and no
 resolver sockets, then checks the exact SOCKS address on the fixture.
 It creates its own IPv4 and IPv6 loopback endpoints and exercises the built CLI,
@@ -318,3 +319,10 @@ Python ssl with TLS 1.3 and the Python cryptography package. They generate tempo
 synthetic test CAs, chains, keys and credentials. No test secrets are checked
 in. See the [dependency and notice record](DEPENDENCIES.md) for the
 reviewed Linux build inputs and test versions.
+
+## BAP4 matrix
+
+After the three suites above, run the [complete matrix and session task
+check](ACCEPTANCE.md) against the same binary and source revision. These
+checks require an isolated Linux host. They cover all 30 mode pairs,
+including both mixed ingress branches and each mixed outlet member.

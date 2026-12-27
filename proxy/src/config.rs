@@ -347,7 +347,7 @@ impl Config {
     }
 
     #[cfg(test)]
-    fn parse(text: &str, policy: impl FnOnce(&str) -> Option<String>) -> Option<Self> {
+    pub(super) fn parse(text: &str, policy: impl FnOnce(&str) -> Option<String>) -> Option<Self> {
         Self::parse_in(text, Path::new("."), policy)
     }
 

@@ -11,7 +11,7 @@ import subprocess
 import unittest
 
 from https_loopback import TlsFixture
-from loopback import BINARY, OK, listen, receive
+from loopback import BINARY, OK, authority, listen, receive
 
 
 def pair(size=24):
@@ -34,7 +34,7 @@ REPLY = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong"
 BOUND = b"\x05\x00\x00\x01" + bytes(6)
 
 
-class Auth(TlsFixture):
+class AuthFixture(TlsFixture):
     def setUp(self):
         super().setUp()
         self.local, self.remote = pair(), pair()
@@ -56,8 +56,7 @@ class Auth(TlsFixture):
             rows[2] = "allow " + allowed
         if outlet:
             if outlet != "https":
-                host, port = self.proxy.getsockname()[:2]
-                addr = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+                addr = authority(self.proxy.getsockname())
                 if outlet.startswith("mixed "):
                     spec = f"mixed {addr} {outlet.split()[1]}"
                 else:
@@ -69,6 +68,8 @@ class Auth(TlsFixture):
         path.write_text("\n".join(rows))
         return path
 
+
+class Auth(AuthFixture):
     def test_challenge_before_policy_or_dial(self):
         self.launch(self.settings())
         good = basic(self.local)
@@ -184,7 +185,7 @@ class Auth(TlsFixture):
         trace = self.root / "calls"
         self.launch(self.settings("socks5h", "mixed socks5h", allowed=name,
                                   inbound="auth rfc1929 local", outbound="auth rfc1929 remote"),
-                    prefix=("strace", "-D", "-f", "-qq", "-e", "trace=socket,connect", "-o", trace))
+                    trace=trace)
         client = self.negotiate()
         wire = password(self.local)
         command = b"\x05\x01\x00\x03\x0borigin.test" + self.port
