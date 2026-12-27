@@ -19,7 +19,7 @@ impl Family {
 }
 
 pub(super) struct Query<'a> {
-    grant: &'a Grant<'a>,
+    grant: &'a Grant,
     id: u16,
     bytes: Array<UDP_LIMIT>,
 }
@@ -31,7 +31,7 @@ pub(super) enum Response {
 }
 
 impl<'a> Query<'a> {
-    pub(super) fn new(grant: &'a Grant<'a>, previous: Option<u16>) -> Result<Self, Error> {
+    pub(super) fn new(grant: &'a Grant, previous: Option<u16>) -> Result<Self, Error> {
         // Bound collision handling. Never reuse the UDP ID on TCP.
         for _ in 0..3 {
             let mut bytes = [0; 2];

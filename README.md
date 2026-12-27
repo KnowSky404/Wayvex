@@ -10,7 +10,9 @@ forwarding and CONNECT on HTTP and HTTPS listeners, SOCKS5 CONNECT
 and a mixed plaintext listener.
 The [Alpha runtime](docs/specs/alpha-runtime.md) currently dials only
 explicit loopback endpoints, either Direct or through one HTTP, HTTPS, SOCKS5 or
-SOCKS5h proxy. SOCKS5 uses local pins for names. HTTP, HTTPS and SOCKS5h outlets
+SOCKS5h proxy. SOCKS5 supports local pins. In the development build,
+Direct and SOCKS5 also support [explicit loopback DNS grants](proxy/README.md#explicit-loopback-dns)
+for approved synthetic names. HTTP, HTTPS and SOCKS5h outlets
 can receive explicitly delegated synthetic names. A mixed outlet selects
 HTTP, SOCKS5 or SOCKS5h explicitly at startup. HTTPS uses TLS 1.3
 to the proxy. CONNECT payloads remain opaque. Each hop can independently
@@ -18,7 +20,7 @@ require [Basic over HTTPS or SOCKS username/password](proxy/README.md#hop-authen
 SOCKS credentials are cleartext. Use ephemeral synthetic credentials only
 in an isolated, trusted test environment.
 
-The proposed [0.2.0-alpha.1 candidate](proxy/ALPHA.md) is for isolated
+The published [0.2.0-alpha.1 build](proxy/ALPHA.md) is for isolated
 Linux x86-64 testing. [Build and verification instructions](proxy/PACKAGING.md)
 cover both the opt-in proxy and the default offline CLI.
 

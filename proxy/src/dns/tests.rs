@@ -1,7 +1,6 @@
 // Synthetic peer bytes independent of the codec under test.
 mod loopback;
 use super::*;
-use crate::config::Config;
 
 const ORIGIN: &[u8] = b"\x06origin\x04test\0";
 const PTR: &[u8] = b"\xc0\x0c";
@@ -43,20 +42,8 @@ fn answer(query: &[u8], ip: IpAddr) -> Vec<u8> {
     msg
 }
 
-fn grant() -> Grant<'static> {
+fn grant() -> Grant {
     Grant::new("OrIgIn.TEST", Family::A, &[LOCAL, OTHER]).unwrap()
-}
-
-#[test]
-fn settings_remain_disabled() {
-    for lines in [
-        "resolver 127.0.0.1:15353\nallow 127.0.0.1:80",
-        "allow origin.test:80 dns A 127.0.0.1",
-        "resolver 127.0.0.1:15353\nallow origin.test:80 dns A 127.0.0.1",
-    ] {
-        let text = format!("proxy 1\nlisten mixed 127.0.0.1:1080\n{lines}\ndefault direct\n");
-        assert!(Config::parse(&text, |_| None).is_none());
-    }
 }
 
 #[test]

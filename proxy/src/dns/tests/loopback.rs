@@ -66,18 +66,14 @@ impl Peer {
         );
     }
 
-    async fn run(
-        &self,
-        grant: &Grant<'_>,
-        peer: impl Future<Output = ()>,
-    ) -> Result<Answer, Error> {
+    async fn run(&self, grant: &Grant, peer: impl Future<Output = ()>) -> Result<Answer, Error> {
         let (result, ()) = timeout(LIMIT, async {
             tokio::join!(self.resolver.lookup(grant, Instant::now() + LIMIT), peer)
         })
         .await
         .unwrap();
         self.quiet().await;
-        result
+        result.map(|(answer, _)| answer)
     }
 }
 
@@ -261,6 +257,29 @@ async fn expiry_and_cancellation_release_sockets() {
         assert!(
             (Duration::from_millis(300)..Duration::from_millis(800)).contains(&start.elapsed())
         );
+    })
+    .await
+    .unwrap();
+    peer.quiet().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "owned loopback only"]
+async fn cancelled_query_unlocks_the_next_lookup() {
+    let peer = Peer::bind(LOCAL).await;
+    let cache = Lookup::new(grant(), peer.resolver);
+    timeout(LIMIT, async {
+        let (_, source) = tokio::select! {
+            packet = peer.receive(ORIGIN, 1) => packet,
+            result = cache.select(Instant::now() + LIMIT) => panic!("{result:?}"),
+        };
+        let _released = UdpSocket::bind(source).await.unwrap();
+        let (result, ()) = tokio::join!(cache.select(Instant::now() + LIMIT), async {
+            let (q, client) = peer.receive(ORIGIN, 1).await;
+            peer.udp.send_to(&answer(&q, OTHER), client).await.unwrap();
+        });
+        assert_eq!(result, Ok(1));
+        assert_eq!(cache.select(Instant::now() + LIMIT).await, Ok(1));
     })
     .await
     .unwrap();
