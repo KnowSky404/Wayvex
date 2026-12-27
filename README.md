@@ -7,8 +7,10 @@ contacts an endpoint or changes system routes.
 
 The separate [opt-in proxy build](proxy/README.md) supports HTTP/1.1
 forwarding and CONNECT, SOCKS5 CONNECT and a mixed plaintext listener.
-The [BAP1](docs/specs/alpha-runtime.md) Direct path connects only to
-explicitly allowed loopback endpoints. SOCKS names require local pins.
+The [Alpha runtime](docs/specs/alpha-runtime.md) currently dials only
+explicit loopback endpoints, either Direct or through one HTTP proxy.
+Direct SOCKS names require local pins. Only explicitly delegated synthetic
+names can reach the HTTP proxy by name.
 Use it only in an isolated, trusted test environment.
 
 ## Build and verify

@@ -17,6 +17,7 @@ fn token(c: u8) -> bool {
 pub(super) enum Direction {
     Request,
     Response,
+    Tunnel,
 }
 
 impl Fields {
@@ -47,6 +48,9 @@ impl Fields {
                         removed.insert(name);
                     }
                 }
+                // RFC 9110 §9.3.6. A successful CONNECT has no HTTP message body.
+                "content-length" | "transfer-encoding"
+                    if matches!(direction, Direction::Tunnel) => {}
                 "host" if fields.host.is_none() => fields.host = Some(value.to_owned()),
                 "content-length"
                     if fields.length.is_none() && value.bytes().all(|c| c.is_ascii_digit()) =>

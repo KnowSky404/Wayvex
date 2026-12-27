@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    fmt,
     fs::File,
     io::Read,
     net::{IpAddr, SocketAddr},
@@ -44,10 +45,55 @@ impl Destination {
     }
 }
 
+impl fmt::Display for Destination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Address(addr) => write!(f, "{addr}"),
+            Self::Name(host, port) => write!(f, "{host}:{port}"),
+        }
+    }
+}
+
+impl Destination {
+    // A bare synthetic name delegates resolution to an owned upstream fixture.
+    // A local pin is a separate grant and must never be exported as a name.
+    pub fn authority(value: &str) -> Option<Self> {
+        if let Some(addr) = authority(value) {
+            return Some(Self::Address(addr));
+        }
+        let (host, digits) = value.rsplit_once(':')?;
+        if !host.to_ascii_lowercase().ends_with(".test") {
+            return None;
+        }
+        Self::name(host, port(digits)?)
+    }
+
+    fn policy_target(&self) -> Option<Target> {
+        match self {
+            Self::Address(addr) => Target::parse("ip", &addr.ip().to_string()).ok(),
+            Self::Name(host, _) => Target::parse("host", host).ok(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum Route {
+    Direct(SocketAddr),
+    Http(SocketAddr),
+}
+
+impl Route {
+    pub fn endpoint(self) -> SocketAddr {
+        match self {
+            Self::Direct(addr) | Self::Http(addr) => addr,
+        }
+    }
+}
+
 pub struct Config {
     pub listener: Listener,
     pub listen: SocketAddr,
-    pub direct: HashMap<Destination, SocketAddr>,
+    pub routes: HashMap<Destination, Route>,
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -72,35 +118,63 @@ fn read(path: &Path) -> Option<String> {
     (text.len() <= LIMIT as usize).then_some(text)
 }
 
-pub fn authority(value: &str) -> Option<SocketAddr> {
-    let addr: SocketAddr = value.parse().ok()?;
-    let (_, port) = value.rsplit_once(':')?;
-    (port.bytes().all(|b| b.is_ascii_digit()) && !port.starts_with('0') && !value.contains('%'))
-        .then_some(addr)
+fn port(digits: &str) -> Option<u16> {
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+fn authority(value: &str) -> Option<SocketAddr> {
+    let (_, digits) = value.rsplit_once(':')?;
+    port(digits)?;
+    if value.contains('%') {
+        return None;
+    }
+    value.parse().ok()
 }
 
 fn local(value: &str) -> Option<SocketAddr> {
     authority(value).filter(|a| a.ip().is_loopback())
 }
 
-fn parse_allow(entry: &str, listener: Listener) -> Option<(Destination, SocketAddr)> {
+// Numeric entries have a local endpoint. A name is either pinned or remote.
+fn parse_allow(entry: &str, listener: Listener) -> Option<(Destination, Option<SocketAddr>)> {
     let Some((name, pin)) = entry.split_once(' ') else {
-        let addr = local(entry)?;
-        return Some((Destination::Address(addr), addr));
+        let target = Destination::authority(entry)?;
+        let endpoint = match &target {
+            Destination::Address(addr) if addr.ip().is_loopback() => Some(*addr),
+            Destination::Address(_) => return None,
+            Destination::Name(..) => None,
+        };
+        return Some((target, endpoint));
     };
     if listener == Listener::Fixed(Protocol::Http) {
         return None;
     }
     let (host, digits) = name.rsplit_once(':')?;
-    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let port = digits.parse().ok()?;
+    let port = port(digits)?;
     let ip: IpAddr = pin.parse().ok()?;
     if !ip.is_loopback() {
         return None;
     }
-    Some((Destination::name(host, port)?, SocketAddr::new(ip, port)))
+    Some((
+        Destination::name(host, port)?,
+        Some(SocketAddr::new(ip, port)),
+    ))
+}
+
+fn parse_outlet(line: &str) -> Option<(&str, Route)> {
+    let (id, address) = line.strip_prefix("outlet ")?.split_once(" http ")?;
+    if !(1..=64).contains(&id.len())
+        || id == "-"
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return None;
+    }
+    Some((id, Route::Http(local(address)?)))
 }
 
 impl Config {
@@ -123,47 +197,88 @@ impl Config {
         };
         let listen = local(bind)?;
         let selection = lines.next_back()?;
-        let mut direct = HashMap::new();
+        let mut grants = HashMap::new();
+        let mut outlets = HashMap::new();
         for line in lines {
-            let entry = line.strip_prefix("allow ")?;
-            let (requested, endpoint) = parse_allow(entry, listener)?;
-            if endpoint == listen
-                || direct.insert(requested, endpoint).is_some()
-                || direct.len() > 128
-            {
-                return None;
+            if let Some(entry) = line.strip_prefix("allow ") {
+                if !outlets.is_empty() {
+                    return None;
+                }
+                let (requested, endpoint) = parse_allow(entry, listener)?;
+                if endpoint == Some(listen)
+                    || grants.insert(requested, endpoint).is_some()
+                    || grants.len() > 128
+                {
+                    return None;
+                }
+            } else {
+                let (id, outlet) = parse_outlet(line)?;
+                if outlet.endpoint() == listen
+                    || grants.values().any(|a| *a == Some(outlet.endpoint()))
+                    || outlets.insert(id, outlet).is_some()
+                {
+                    return None;
+                }
             }
         }
-        if direct.is_empty() {
+        if grants.is_empty() {
             return None;
         }
 
-        // The allowlist and v1 snapshot are immutable. Resolve all choices before bind.
-        if selection != "default direct" {
-            let file = selection.strip_prefix("policy ")?;
+        // Resolve each allowed authority once, before binding. A missing Route
+        // mapping is a denial and cannot fall through to a different outlet.
+        let mut routes = HashMap::new();
+        if let Some(file) = selection.strip_prefix("policy ") {
             if file.is_empty() || file.chars().any(|c| c.is_whitespace() || c.is_control()) {
                 return None;
             }
             let doc = Document::parse(&policy(file)?).ok()?;
             let snapshot = doc.snapshot().ok()?;
-            let allowed = |kind, value: &str| {
-                Target::parse(kind, value).is_ok_and(|target| {
-                    matches!(snapshot.explain(&target).action(), Action::Direct)
-                })
-            };
-            direct.retain(|requested, endpoint| {
-                if let Destination::Name(host, _) = requested
-                    && !allowed("host", host)
-                {
-                    return false;
+            for (requested, endpoint) in grants {
+                let decision = snapshot.explain(&requested.policy_target()?);
+                let route = match decision.action() {
+                    Action::Direct => {
+                        let Some(addr) = endpoint else { continue };
+                        if matches!(requested, Destination::Name(..)) {
+                            let ip = Target::parse("ip", &addr.ip().to_string()).ok()?;
+                            if !matches!(snapshot.explain(&ip).action(), Action::Direct) {
+                                continue;
+                            }
+                        }
+                        Route::Direct(addr)
+                    }
+                    Action::Route => {
+                        let Some(&outlet) = outlets.get(decision.candidate()) else {
+                            continue;
+                        };
+                        // A v1 policy can require local IP checks. Never export a
+                        // name when those checks cannot be applied here.
+                        if matches!(requested, Destination::Name(..)) {
+                            continue;
+                        }
+                        outlet
+                    }
+                    Action::Reject | Action::Unavailable => continue,
+                };
+                routes.insert(requested, route);
+            }
+        } else if selection == "default direct" {
+            for (requested, endpoint) in grants {
+                routes.insert(requested, Route::Direct(endpoint?));
+            }
+        } else {
+            let outlet = *outlets.get(selection.strip_prefix("default via ")?)?;
+            for (requested, endpoint) in grants {
+                if matches!(requested, Destination::Name(..)) && endpoint.is_some() {
+                    return None;
                 }
-                allowed("ip", &endpoint.ip().to_string())
-            });
+                routes.insert(requested, outlet);
+            }
         }
         Some(Self {
             listener,
             listen,
-            direct,
+            routes,
         })
     }
 }
@@ -202,7 +317,7 @@ mod tests {
                 ))
             })
             .unwrap();
-            assert_eq!(cfg.direct.len(), expected);
+            assert_eq!(cfg.routes.len(), expected);
         }
         assert!(Config::parse(text, |_| None).is_none());
     }
@@ -215,18 +330,18 @@ mod tests {
                 "wayvex 1 100 10\ncandidate a direct\ncandidate b reject\ngroup yes a\ngroup no b\nrule deny {deny} no\ndefault yes"
             ))).unwrap();
             let expected = if deny == "host other.test" {
-                Some("[::1]:2".parse().unwrap())
+                Some(Route::Direct("[::1]:2".parse().unwrap()))
             } else {
                 None
             };
             assert_eq!(
-                cfg.direct
+                cfg.routes
                     .get(&Destination::name("EXAMPLE.TEST", 2).unwrap())
                     .copied(),
                 expected
             );
             assert!(
-                !cfg.direct
+                !cfg.routes
                     .contains_key(&Destination::Address("[::1]:2".parse().unwrap()))
             );
         }
@@ -251,5 +366,44 @@ mod tests {
             let text = format!("proxy 1\nlisten mixed 127.0.0.1:1\nallow {entry}\ndefault direct");
             assert!(Config::parse(&text, |_| None).is_none(), "{entry}");
         }
+    }
+
+    #[test]
+    fn validate_outlets_before_binding() {
+        let prefix = "proxy 1\nlisten mixed [::1]:1\nallow [::1]:2\n";
+        for bad in [
+            "outlet a http [::1]:1",
+            "outlet a http [::1]:2",
+            "outlet a http 192.0.2.1:3",
+            "outlet a http localhost:3",
+            "outlet a http [::1]:03",
+            "outlet a https [::1]:3",
+            "outlet a http [::1]:3\noutlet a http [::1]:4",
+            "outlet a http [::1]:3\nallow [::1]:4",
+            "outlet b http [::1]:3",
+        ] {
+            assert!(
+                Config::parse(&format!("{prefix}{bad}\ndefault via a"), |_| None).is_none(),
+                "{bad}"
+            );
+        }
+        let outlet = "\noutlet a http [::1]:3\n";
+        for grant in ["foo.test:4 ::1", "foo.invalid:4", "foo.test:4"] {
+            let text = format!("{prefix}allow {grant}{outlet}default via a");
+            assert_eq!(
+                Config::parse(&text, |_| None).is_some(),
+                grant == "foo.test:4"
+            );
+        }
+        let text = format!("{prefix}allow foo.test:4{outlet}policy p");
+        let cfg = Config::parse(&text, |_| {
+            Some("wayvex 1 100 10\ncandidate a route 100 up\ngroup g a\ndefault g".into())
+        })
+        .unwrap();
+        assert_eq!(cfg.routes.len(), 1);
+        assert_eq!(
+            cfg.routes[&Destination::authority("[::1]:2").unwrap()],
+            Route::Http("[::1]:3".parse().unwrap())
+        );
     }
 }
