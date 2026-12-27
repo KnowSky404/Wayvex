@@ -626,6 +626,8 @@ class Socks(Fixture):
 
 
 class OutletFixture(Fixture):
+    mixed_outlet = False
+
     def setUp(self):
         super().setUp()
         self.proxy = self.enterContext(listen())
@@ -638,7 +640,8 @@ class OutletFixture(Fixture):
         rows = ["proxy 1", "listen mixed %s:%d" % self.listen, f"allow {allowed or self.addr}",
                 "outlet spare http %s:%d" % self.spare.getsockname()]
         if mapped:
-            rows.append(f"outlet chosen {kind} {endpoint}")
+            spec = f"mixed {endpoint} {kind}" if self.mixed_outlet else f"{kind} {endpoint}"
+            rows.append(f"outlet chosen {spec}")
         if policy:
             (self.root / "p").write_text(
                 f"wayvex 1 100 10\ncandidate chosen {policy}\ncandidate spare route 100 up\n"
@@ -950,6 +953,81 @@ class SocksOutlet(OutletFixture):
                 self.assertTrue(receive(client).startswith(b"HTTP/1.1 504 "))
             self.assertEqual(receive(peer), b"")
             self.no_more()
+
+
+# Exercise the same wire, DNS, failure and relay contracts through mixed rows.
+class MixedHttpOutlet(HttpOutlet):
+    mixed_outlet = True
+
+
+class MixedSocksOutlet(SocksOutlet):
+    mixed_outlet = True
+
+
+class MixedSelection(OutletFixture):
+    def test_invalid_selection_before_bind(self):
+        endpoint = "%s:%d" % self.proxy.getsockname()
+        listener = "%s:%d" % self.listen
+        row = f"outlet a mixed {endpoint}"
+        conf = self.root / "invalid"
+        for bad in (
+            row, row + " ", row + "  http", row + " http socks5", row + " http ",
+            row + " direct", row + " mixed", row + " https", row + " a", row + " HTTP",
+            row + " socks5 user", row + " http\n" + row + " socks5",
+            f"outlet a mixed {listener} http", f"outlet a mixed {self.addr} socks5",
+            f"outlet - mixed {endpoint} socks5h", f"outlet b mixed {endpoint} http",
+            "outlet a mixed 192.0.2.1:1 socks5", "outlet a mixed localhost:1 http",
+            "outlet a mixed [::ffff:127.0.0.1]:1 socks5h", "outlet a mixed [::1]:0 http",
+            row + " http\noutlet spare mixed [::1]:3 nested",
+        ):
+            with self.subTest(row=bad):
+                conf.write_text(f"proxy 1\nlisten mixed {listener}\nallow {self.addr}\n{bad}\ndefault via a\n")
+                run = subprocess.run([BINARY, "serve", conf], capture_output=True, timeout=3)
+                self.assertEqual((run.returncode, run.stdout, run.stderr),
+                                 (3, b"", b"invalid proxy configuration\n"))
+        self.no_more()
+
+    def test_frozen_candidate_never_probes_or_switches(self):
+        # One listener, three distinct outlets. A different candidate leads
+        # each group, with another live candidate available after it.
+        endpoints = [self.proxy, self.spare, self.enterContext(listen())]
+        targets = [self.target, self.enterContext(listen("127.0.0.2")), self.enterContext(listen("::1"))]
+        members = ("http", "socks5", "socks5h")
+        authorities = []
+        rows = ["proxy 1", "listen mixed %s:%d" % self.listen]
+        policy = ["wayvex 1 100 10"]
+        for target in targets:
+            host, port = target.getsockname()[:2]
+            authorities.append(f"[{host}]:{port}" if ":" in host else f"{host}:{port}")
+            rows.append(f"allow {authorities[-1]}")
+        for i, (endpoint, member) in enumerate(zip(endpoints, members)):
+            rows.append(f"outlet p{i} mixed 127.0.0.1:{endpoint.getsockname()[1]} {member}")
+            policy.append(f"candidate p{i} route 100 up")
+        policy.extend(["group a p0 p1", "group b p1 p2", "group c p2 p0",
+                       "rule first ip 127.0.0.1 a", "rule second ip 127.0.0.2 b", "default c"])
+        path = self.root / "policy"
+        path.write_text("\n".join(policy))
+        conf = self.root / "proxy.conf"
+        conf.write_text("\n".join(rows + ["policy policy"]))
+        self.launch(conf)
+        path.write_text("invalid after startup")
+        for i, authority in enumerate(authorities):
+            with self.subTest(member=members[i]):
+                client = self.client()
+                request = f"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n".encode()
+                client.sendall(request + b"held")
+                self.assertEqual(select.select(endpoints + targets, [], [], 3)[0], [endpoints[i]])
+                with endpoints[i].accept()[0] as peer:
+                    peer.settimeout(3)
+                    if members[i] == "http":
+                        self.assertEqual(receive(peer, len(request)), request)
+                        peer.sendall(b"HTTP/1.1 407 Auth\r\n\r\n")
+                    else:
+                        self.assertEqual(receive(peer, 3), b"\x05\x01\x00")
+                        peer.sendall(b"\x05\xff")
+                    self.assertTrue(receive(client).startswith(b"HTTP/1.1 502 "))
+                    self.assertEqual(receive(peer), b"")
+                self.assertFalse(select.select(endpoints + targets, [], [], 0.1)[0])
 
 
 if __name__ == "__main__":
