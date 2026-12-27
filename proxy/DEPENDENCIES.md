@@ -5,6 +5,52 @@ Reviewed 2026-12-27 for Linux x86-64 GNU, Rust and Cargo 1.100.1.
 pins the complete graph, including platform and optional dependencies.
 The root workspace still builds with an empty registry cache.
 
+## Alpha.2 D2 · isolated DNS tests
+
+The [D1 contract](../docs/specs/alpha2-dns.md#dns-transaction) applies
+only to the test module in this batch. The CLI still rejects resolver
+settings. The 32-package Linux release graph is unchanged. The 51
+Alpha.1 registry entries below remain locked verbatim. D2 adds eight
+entries for 59 total. All local archive SHA-256 values matched the lock.
+The crates.io version metadata for the eight additions and getrandom
+0.4.4 matched their checksums and showed no yanked selection.
+
+| Crate | Minimum Rust | License and role |
+| --- | --- | --- |
+| [domain 0.13.1](https://docs.rs/domain/0.13.1/domain/base/) | 1.87 | BSD-3-Clause. DNS message builder, compressed names and typed records |
+| [octseq 0.6.1](https://docs.rs/octseq/0.6.1/octseq/) | 1.87 | BSD-3-Clause. Fixed-size name and query storage for domain |
+| [getrandom 0.4.4](https://docs.rs/getrandom/0.4.4/getrandom/) | 1.85 | MIT or Apache-2.0. OS transaction IDs, already locked |
+| jiff, jiff-core 1.1.1 | 1.85 | MIT or Unlicense. Transitive time support |
+| jiff-static 1.1.1 | 1.85 | MIT or Unlicense. Inactive on this build |
+| log 0.4.35 | 1.71 | MIT or Apache-2.0. Inactive |
+| portable-atomic 1.15.0, portable-atomic-util 0.2.8 | 1.34, 1.36 | MIT or Apache-2.0. Inactive |
+
+All three direct test dependencies disable defaults and request no
+features. The Linux test graph adds domain → jiff → jiff-core and
+domain → octseq. getrandom uses the existing libc and cfg-if 1.0.5
+(MIT or Apache-2.0, Rust 1.32). Its build script checks memory sanitizer
+configuration. No new native library, resolver service, host lookup,
+DNSSEC or alternate TLS implementation is enabled.
+
+At the [RustSec revision](https://github.com/RustSec/advisory-db/tree/a2b2d223778c83426a56eee2f20ae3eb3127c50e)
+[RUSTSEC-2026-0310](https://rustsec.org/advisories/RUSTSEC-2026-0310.html)
+was the only record for the eight added names and getrandom. Its
+[parser and resource fixes](https://github.com/NLnetLabs/domain/releases/tag/v0.12.3)
+are in the patched range starting at 0.12.3. The public GitHub advisory
+feeds for NLnetLabs/domain, NLnetLabs/octets, BurntSushi/jiff,
+rust-random/getrandom, rust-lang/log and both taiki-e atomic projects
+returned no entries on 2026-12-27. These checks cover published records
+only. Before runtime use, repeat review, update the compiled inventory,
+and include the full domain and octseq LICENSE texts and applicable MIT
+notices from the archives. No test binaries ship.
+
+Run the frozen proxy tests for offline vectors. On an isolated host with
+owned IPv4 and IPv6 loopback, explicitly run the four UDP/TCP tests too.
+
+```sh
+cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored dns::tests::loopback
+```
+
 ## TLS choices
 
 | Component | Locked version | Role and selected features |
@@ -62,7 +108,7 @@ cargo tree --manifest-path proxy/Cargo.toml --frozen --target all -i ring
 cargo build --manifest-path proxy/Cargo.toml --frozen -vv
 ```
 
-All 51 registry archive SHA-256 values matched the lockfile. Compared
+All 51 Alpha.1 registry archive SHA-256 values matched the lockfile. Compared
 the locked versions to the non-withdrawn crate records in the
 [RustSec snapshot](https://github.com/RustSec/advisory-db/tree/a2b2d223778c83426a56eee2f20ae3eb3127c50e).
 Matching records were in patched or unaffected ranges, including the
@@ -79,7 +125,7 @@ The separate TLS fixtures used Python 3.12.14, Python ssl with OpenSSL
 3.5.8, cryptography 50.0.0 and curl 8.14.1 with OpenSSL 3.5.7. These
 test tools are outside the shipped dependency graph.
 
-## Candidate advisory review
+## Alpha.1 candidate advisory review
 
 The 2026-12-27 BAP5 source review checked all 51 registry packages,
 including 19 entries outside this Linux build. The cached sparse index

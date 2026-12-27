@@ -108,7 +108,7 @@ def dependencies(env, checksums, compiled, files):
         result[key] = dict(sha256=checksums[key], license=pkg["license"],
                            built=built, notices=sorted(paths))
     require(result.keys() == checksums.keys(), "incomplete registry inventory")
-    require(sum(item["built"] for item in result.values()) == 32 and len(result) == 51,
+    require(sum(item["built"] for item in result.values()) == 32 and len(result) == 59,
             "dependency graph changed, repeat review")
     return document(result)
 

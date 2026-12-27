@@ -41,3 +41,9 @@ path = "../tests/cli_trace.rs"
 [target.'cfg(unix)'.dependencies]
 # Use the platform's nonblocking open flag for trusted configuration files.
 libc = "=0.2.192"
+
+# D2 only exercises DNS in the isolated test target.
+[dev-dependencies]
+domain = { version = "=0.13.1", default-features = false }
+octseq = { version = "=0.6.1", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false }

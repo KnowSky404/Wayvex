@@ -1,5 +1,8 @@
 mod auth;
 mod config;
+// D2 exercises the resolver in isolation. No proxy configuration enables it.
+#[cfg(test)]
+mod dns;
 mod http;
 #[cfg(test)]
 mod lifecycle;
