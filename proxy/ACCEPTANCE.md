@@ -116,3 +116,58 @@ On failure stop the test processes, discard the temporary credentials,
 keep the candidate blocked and reproduce the failing case on the same
 revision. Restore the last reviewed binary and matching configuration
 together. Never remove a required authentication method to roll back.
+
+## D4 · explicitly granted DNS
+
+Keep the BAP4 checks above unchanged. The separate [DNS contract](../docs/specs/alpha2-dns.md#ordered-acceptance)
+also needs the five opt-in Rust DNS tests, [D3 CLI cases](dns_loopback.py),
+the DNS session test and the [D4 matrix](dns_matrix.py). Use only an
+isolated Linux host with owned, non-forwarding UDP and TCP loopback peers.
+From the repository root run the following against the same revision.
+For an optimized build, repeat the Python checks with its binary path.
+
+```sh
+cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored dns::tests::loopback
+cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored --exact lifecycle::dns_waiters_share_the_session_cap_and_cancel_on_stop
+python3 -B proxy/dns_loopback.py proxy/target/debug/wayvex
+python3 -B proxy/dns_matrix.py proxy/target/debug/wayvex -f
+```
+
+Each configuration starts a fresh process with a single grant. Pair A
+with an IPv6 DNS peer and AAAA with an IPv4 peer. Cross the six ingress
+wire paths with Direct, SOCKS5 and mixed-selected SOCKS5. Only HTTPS
+permits optional Basic and only dedicated SOCKS listeners and the two
+SOCKS5 outlet choices permit optional RFC 1929. Vary the hops independently.
+
+| Across both target families | Configurations | First exchanges | Repeat exchanges |
+| --- | ---: | ---: | ---: |
+| HTTP, HTTPS, mixed HTTP | 40 | 80 | 80 |
+| SOCKS5, SOCKS5h, mixed SOCKS | 50 | 50 | 50 |
+| Total | 90 | 130 | 130 |
+
+Require a denial for an unknown name before any connect in every process.
+In each round HTTP uses POST and CONNECT, while SOCKS uses CONNECT. With a
+60-second TTL only the first exchange per process misses. Require 90 UDP
+queries in round one, zero additional queries in round two and zero DNS
+TCP connections. The fixture checks the complete question apart from
+the random ID and echoes that ID. Expect 2,610 question bytes and 4,590
+answer bytes across both families.
+
+Count 350 accepted clients and 260 next-hop TCP dials in the child trace.
+Direct accounts for 52 dials and the two SOCKS5 choices for 104 each.
+Check the selected numeric endpoint, SOCKS address and original HTTP Host.
+The scripted SOCKS peer connects only to its fixed owned origin. Require
+80 POSTs, 80 HTTP tunnels and 100 SOCKS tunnels with 772 payload bytes
+per exchange in each direction, totaling 200,720 bytes each way. Verify
+byte equality, withheld handshake completion, EOF, half-close and return
+to the process socket baseline. No credentials or payload enter the trace.
+
+Run boundary cases separately from those totals. Check spoofed and
+malformed replies, one same-peer TCP exchange for valid truncation, short
+frames, stalls, late data, expired and zero TTLs, rebinding, different
+ports, coalescing and no retry after refusal. Confirm that lookup shares
+the five-second setup budget, idle expires after 30 seconds, pending
+queries cancel during shutdown and active relays drain for two seconds.
+The Rust session test holds 32 requests on one grant, checks the 33rd
+rejection and counts zero live tasks after stop. Require immediate port
+reuse. Keep the original matrix's zero-DNS assertions for legacy routes.
