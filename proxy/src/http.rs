@@ -1,0 +1,159 @@
+use crate::config::authority;
+use std::net::SocketAddr;
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+pub const OK: &[u8] = b"HTTP/1.1 200 Connection Established\r\n\r\n";
+pub enum Error {
+    Bad,
+    Forbidden,
+    Method,
+    Large,
+    Gateway,
+    Timeout,
+}
+
+impl Error {
+    pub fn response(&self) -> String {
+        let status = match self {
+            Self::Bad => "400 Bad Request",
+            Self::Forbidden => "403 Forbidden",
+            Self::Method => "405 Method Not Allowed\r\nAllow: CONNECT",
+            Self::Large => "431 Request Header Fields Too Large",
+            Self::Gateway => "502 Bad Gateway",
+            Self::Timeout => "504 Gateway Timeout",
+        };
+        format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    }
+}
+
+fn parse(head: &[u8]) -> Result<SocketAddr, Error> {
+    use Error::*;
+    let mut fields = [httparse::EMPTY_HEADER; 64];
+    let mut request = httparse::Request::new(&mut fields);
+    match request.parse(head) {
+        Ok(httparse::Status::Complete(n)) if n == head.len() => (),
+        Err(httparse::Error::TooManyHeaders) => return Err(Large),
+        _ => return Err(Bad),
+    }
+    if request.method != Some("CONNECT") {
+        return Err(Method);
+    }
+    let target = request.path.and_then(authority).ok_or(Bad)?;
+    if request.version != Some(1) {
+        return Err(Bad);
+    }
+    let mut host = None;
+    for field in request.headers.iter() {
+        match field.name.to_ascii_lowercase().as_str() {
+            "host" if host.is_none() => {
+                let value = std::str::from_utf8(field.value).map_err(|_| Bad)?;
+                host = Some(authority(value).ok_or(Bad)?);
+            }
+            "host"
+            | "content-length"
+            | "transfer-encoding"
+            | "expect"
+            | "upgrade"
+            | "trailer"
+            | "te"
+            | "proxy-authorization"
+            | "authorization" => return Err(Bad),
+            "connection" | "proxy-connection"
+                if !field.value.eq_ignore_ascii_case(b"keep-alive")
+                    && !field.value.eq_ignore_ascii_case(b"close") =>
+            {
+                return Err(Bad);
+            }
+            _ => (),
+        }
+    }
+    if host != Some(target) {
+        return Err(Bad);
+    }
+    Ok(target)
+}
+
+// Scan each byte once, including delimiters split across reads. Only the head is HTTP.
+pub async fn receive(
+    reader: &mut (impl AsyncRead + Unpin),
+) -> Result<(SocketAddr, Vec<u8>), Error> {
+    let mut buf = vec![0; 16 * 1024];
+    let mut used = 0;
+    while used < buf.len() {
+        let n = reader
+            .read(&mut buf[used..])
+            .await
+            .map_err(|_| Error::Bad)?;
+        if n == 0 {
+            return Err(Error::Bad);
+        }
+        for i in used..used + n {
+            let cr = i > 0 && buf[i - 1] == b'\r';
+            match buf[i] {
+                b'\n' if cr => {
+                    if buf[..=i].ends_with(b"\r\n\r\n") {
+                        let destination = parse(&buf[..=i])?;
+                        return Ok((destination, buf[i + 1..used + n].to_vec()));
+                    }
+                }
+                b'\r' | b' '..=b'~' if !cr && (i > 0 || buf[i] != b'\r') => (),
+                _ => return Err(Error::Bad),
+            }
+        }
+        used += n;
+    }
+    Err(Error::Large)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &[u8] = b"CONNECT [::1]:123 HTTP/1.1\r\nhOsT: [::1]:123\r\n";
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn every_split_and_opaque_tail() {
+        let head = [HEAD, b"\r\n"].concat();
+        let payload = b"\x00\xff\r\n\r\n";
+        let bytes = [head.as_slice(), payload].concat();
+        for split in 0..=bytes.len() {
+            let (first, second) = bytes.split_at(split);
+            let mut input = first.chain(second);
+            let Ok((dest, mut body)) = receive(&mut input).await else {
+                panic!("split {split}")
+            };
+            assert_eq!(dest, "[::1]:123".parse().unwrap());
+            input.read_to_end(&mut body).await.unwrap();
+            assert_eq!(body, payload);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn bounds_are_inclusive() {
+        let mut full = [HEAD, b"X: "].concat();
+        full.resize(16384 - 4, b'a');
+        full.extend(b"\r\n\r\n");
+        assert!(receive(&mut full.as_slice()).await.is_ok());
+        full.insert(HEAD.len() + 3, b'a');
+        assert!(matches!(
+            receive(&mut full.as_slice()).await,
+            Err(Error::Large)
+        ));
+        let fields = [HEAD, &b"X: a\r\n".repeat(63), b"\r\n"].concat();
+        assert!(receive(&mut fields.as_slice()).await.is_ok());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reject_partial_and_ambiguous_heads() {
+        for mut bad in [
+            HEAD,
+            b"\r\nCONNECT [::1]:123 HTTP/1.1\r\nHost: [::1]:123\r\n\r\n",
+            b"CONNECT [::1]:123 HTTP/1.1\r\nHost: [::1]:124\r\n\r\n",
+            b"CONNECT [::1]:123 HTTP/1.0\r\nHost: [::1]:123\r\n\r\n",
+            b"CONNECT x@127.0.0.1:80 HTTP/1.1\r\nHost: x@127.0.0.1:80\r\n\r\n",
+            b"CONNECT 127.0.0.1:80 HTTP/1.1\r\nHost : 127.0.0.1:80\r\n\r\n",
+        ] {
+            assert!(matches!(receive(&mut bad).await, Err(Error::Bad)));
+        }
+    }
+}
