@@ -81,16 +81,16 @@ impl Forward {
         ))
     }
 
-    // Render only after route selection, still before opening the socket.
+    // Only a fixed HTTP hop uses absolute form. A DNS grant always uses origin form.
     pub fn head(
         &self,
         target: &Destination,
-        route: Route,
+        fixed: Option<Route>,
         basic: Option<&crate::auth::Basic>,
     ) -> Result<Vec<u8>, Error> {
-        let prefix = match route {
-            Route::Direct(_) | Route::Socks5 { .. } | Route::Socks5h(..) => String::new(),
-            Route::Http(_) | Route::Https(..) => format!("http://{target}"),
+        let prefix = match fixed {
+            Some(Route::Http(_) | Route::Https(..)) => format!("http://{target}"),
+            _ => String::new(),
         };
         let mut head = format!(
             "{} {prefix}{} HTTP/1.1\r\nHost: {target}\r\n",

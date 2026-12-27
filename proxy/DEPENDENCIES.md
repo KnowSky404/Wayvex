@@ -5,15 +5,16 @@ Reviewed 2026-12-27 for Linux x86-64 GNU, Rust and Cargo 1.100.1.
 pins the complete graph, including platform and optional dependencies.
 The root workspace still builds with an empty registry cache.
 
-## Alpha.2 D2 · isolated DNS tests
+## Alpha.2 D3 · explicit DNS grants
 
-The [D1 contract](../docs/specs/alpha2-dns.md#dns-transaction) applies
-only to the test module in this batch. The CLI still rejects resolver
-settings. The 32-package Linux release graph is unchanged. The 51
-Alpha.1 registry entries below remain locked verbatim. D2 adds eight
-entries for 59 total. All local archive SHA-256 values matched the lock.
-The crates.io version metadata for the eight additions and getrandom
-0.4.4 matched their checksums and showed no yanked selection.
+The [DNS transaction](../docs/specs/alpha2-dns.md#dns-transaction) now
+runs only for explicitly configured grants in the proxy workspace.
+Promotion from the D2 test graph leaves the lock unchanged. The Linux
+build adds six compiled packages to the 32 Alpha.1 inputs below. All 59
+local registry archive SHA-256 values matched the lock, including all
+51 original entries. The crates.io version metadata for the eight D2
+additions, getrandom 0.4.4 and cfg-if 1.0.5 matched the checksums and
+showed no yanked selection.
 
 | Crate | Minimum Rust | License and role |
 | --- | --- | --- |
@@ -25,27 +26,27 @@ The crates.io version metadata for the eight additions and getrandom
 | log 0.4.35 | 1.71 | MIT or Apache-2.0. Inactive |
 | portable-atomic 1.15.0, portable-atomic-util 0.2.8 | 1.34, 1.36 | MIT or Apache-2.0. Inactive |
 
-All three direct test dependencies disable defaults and request no
-features. The Linux test graph adds domain → jiff → jiff-core and
+All three direct DNS dependencies disable defaults and request no
+features. The Linux build graph adds domain → jiff → jiff-core and
 domain → octseq. getrandom uses the existing libc and cfg-if 1.0.5
 (MIT or Apache-2.0, Rust 1.32). Its build script checks memory sanitizer
-configuration. No new native library, resolver service, host lookup,
+configuration. No new native library, resolver service, system host lookup,
 DNSSEC or alternate TLS implementation is enabled.
 
 At the [RustSec revision](https://github.com/RustSec/advisory-db/tree/a2b2d223778c83426a56eee2f20ae3eb3127c50e)
 [RUSTSEC-2026-0310](https://rustsec.org/advisories/RUSTSEC-2026-0310.html)
-was the only record for the eight added names and getrandom. Its
+was the only record for the eight added names, getrandom and cfg-if. Its
 [parser and resource fixes](https://github.com/NLnetLabs/domain/releases/tag/v0.12.3)
 are in the patched range starting at 0.12.3. The public GitHub advisory
 feeds for NLnetLabs/domain, NLnetLabs/octets, BurntSushi/jiff,
-rust-random/getrandom, rust-lang/log and both taiki-e atomic projects
+rust-random/getrandom, rust-lang/cfg-if, rust-lang/log and both taiki-e atomic projects
 returned no entries on 2026-12-27. These checks cover published records
-only. Before runtime use, repeat review, update the compiled inventory,
-and include the full domain and octseq LICENSE texts and applicable MIT
-notices from the archives. No test binaries ship.
+only. Preserve the full BSD-3-Clause LICENSE texts for domain and
+octseq and the MIT texts for getrandom, cfg-if, jiff and jiff-core.
+Repeat the advisory and notice checks on the exact release inputs.
 
 Run the frozen proxy tests for offline vectors. On an isolated host with
-owned IPv4 and IPv6 loopback, explicitly run the four UDP/TCP tests too.
+owned IPv4 and IPv6 loopback, explicitly run the five UDP/TCP tests too.
 
 ```sh
 cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored dns::tests::loopback
@@ -78,7 +79,7 @@ No external CMake executable or bindgen was needed here. The debug
 binary linked libc and libgcc_s dynamically. Recheck native requirements
 for each toolchain and platform. Avoid system-library overrides.
 
-The Linux build graph has 32 external packages. In addition to the six
+The Alpha.1 Linux build graph has 32 external packages. In addition to the six
 above it includes the following inputs, with versions in the lockfile.
 
 - Tokio 1.55.0 supplies TCP, IO, signals, timers and the current-thread

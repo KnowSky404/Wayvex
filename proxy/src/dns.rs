@@ -1,5 +1,7 @@
 //! One bounded DNS transaction against an explicitly owned loopback fixture.
+mod cache;
 mod wire;
+pub use cache::Lookup;
 
 use crate::config::Destination;
 use domain::base::Name;
@@ -18,7 +20,7 @@ use wire::{Query, Response};
 
 const UDP_LIMIT: usize = 512;
 const TCP_LIMIT: usize = 4096;
-const MAX_ADDRESSES: usize = 8;
+pub const MAX_ADDRESSES: usize = 8;
 
 #[derive(Clone, Copy)]
 pub enum Family {
@@ -26,14 +28,14 @@ pub enum Family {
     Aaaa,
 }
 
-pub struct Grant<'a> {
+pub struct Grant {
     name: Name<Array<255>>,
     family: Family,
-    allowed: &'a [IpAddr],
+    allowed: Vec<IpAddr>,
 }
 
-impl<'a> Grant<'a> {
-    pub fn new(host: &str, family: Family, allowed: &'a [IpAddr]) -> Option<Self> {
+impl Grant {
+    pub fn new(host: &str, family: Family, allowed: &[IpAddr]) -> Option<Self> {
         let host = Destination::dns_name(host)?;
         if !host.ends_with(".test") || !(1..=MAX_ADDRESSES).contains(&allowed.len()) {
             return None;
@@ -49,7 +51,7 @@ impl<'a> Grant<'a> {
         Some(Self {
             name: host.parse().ok()?,
             family,
-            allowed,
+            allowed: allowed.to_vec(),
         })
     }
 }
@@ -78,6 +80,10 @@ impl From<io::Error> for Error {
     }
 }
 
+fn deadline(setup: Instant) -> Instant {
+    setup.min(Instant::now() + Duration::from_secs(1))
+}
+
 fn check(until: Instant) -> Result<(), Error> {
     if Instant::now() >= until {
         Err(Error::Timeout)
@@ -86,6 +92,7 @@ fn check(until: Instant) -> Result<(), Error> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Resolver(SocketAddr);
 
 impl Resolver {
@@ -99,8 +106,8 @@ impl Resolver {
         Some(Self(peer))
     }
 
-    pub async fn lookup(&self, grant: &Grant<'_>, setup: Instant) -> Result<Answer, Error> {
-        let until = setup.min(Instant::now() + Duration::from_secs(1));
+    async fn lookup(&self, grant: &Grant, setup: Instant) -> Result<(Answer, Instant), Error> {
+        let until = deadline(setup);
         check(until)?;
         // Both sockets are owned by this future. Dropping it cancels all I/O.
         tokio::select! {
@@ -113,7 +120,7 @@ impl Resolver {
         }
     }
 
-    async fn exchange(&self, grant: &Grant<'_>, until: Instant) -> Result<Answer, Error> {
+    async fn exchange(&self, grant: &Grant, until: Instant) -> Result<(Answer, Instant), Error> {
         let query = Query::new(grant, None)?;
         let local = if self.0.is_ipv4() {
             IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -131,18 +138,24 @@ impl Resolver {
         let mut buf = [0; UDP_LIMIT + 1];
         check(until)?;
         let len = socket.recv(&mut buf).await?;
+        let received = Instant::now();
         drop(socket);
         check(until)?;
         if len > UDP_LIMIT {
             return Err(Error::Invalid);
         }
         match query.decode(&buf[..len])? {
-            Response::Complete(answer) => Ok(answer),
+            Response::Complete(answer) => Ok((answer, received)),
             Response::Truncated => self.tcp(grant, query.id(), until).await,
         }
     }
 
-    async fn tcp(&self, grant: &Grant<'_>, previous: u16, until: Instant) -> Result<Answer, Error> {
+    async fn tcp(
+        &self,
+        grant: &Grant,
+        previous: u16,
+        until: Instant,
+    ) -> Result<(Answer, Instant), Error> {
         let query = Query::new(grant, Some(previous))?;
         check(until)?;
         let mut stream = TcpStream::connect(self.0).await?;
@@ -158,9 +171,10 @@ impl Resolver {
         let mut frame = vec![0; len];
         check(until)?;
         stream.read_exact(&mut frame).await?;
+        let received = Instant::now();
         check(until)?;
         match query.decode(&frame)? {
-            Response::Complete(answer) => Ok(answer),
+            Response::Complete(answer) => Ok((answer, received)),
             Response::Truncated => Err(Error::Invalid),
         }
     }

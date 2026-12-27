@@ -1,7 +1,5 @@
 mod auth;
 mod config;
-// D2 exercises the resolver in isolation. No proxy configuration enables it.
-#[cfg(test)]
 mod dns;
 mod http;
 #[cfg(test)]
@@ -99,11 +97,15 @@ async fn establish(
             Exchange::Tunnel(Vec::new()),
         ),
     };
-    let Some(&route) = config.routes.get(&requested).filter(|route| {
-        // Direct HTTP retains its numeric-only authority contract.
+    let Some(plan) = config.routes.get(&requested).filter(|plan| {
+        // Only explicit DNS grants extend Direct HTTP to named targets.
         !matches!(
-            (protocol, &requested, route),
-            (Protocol::Http(_), Destination::Name(..), Route::Direct(_))
+            (protocol, &requested, plan.fixed()),
+            (
+                Protocol::Http(_),
+                Destination::Name(..),
+                Some(Route::Direct(_))
+            )
         )
     }) else {
         return Err(match protocol {
@@ -115,8 +117,8 @@ async fn establish(
         Protocol::Http(_) => http::Error::Gateway.response().into_bytes(),
         Protocol::Socks(_) => socks::failure(1),
     };
-    let https = match route {
-        Route::Https(_, index) => Some(config.profiles.https.get(index).ok_or_else(gateway)?),
+    let https = match plan.fixed() {
+        Some(Route::Https(_, index)) => Some(config.profiles.https.get(index).ok_or_else(gateway)?),
         _ => None,
     };
     let basic = https.and_then(|(_, auth)| auth.as_ref());
@@ -128,11 +130,25 @@ async fn establish(
     let forward_head = match &exchange {
         Exchange::Forward(request) => Some(
             request
-                .head(&requested, route, basic)
+                .head(&requested, plan.fixed(), basic)
                 .map_err(|e| e.response().into_bytes())?,
         ),
         Exchange::Tunnel(_) => None,
     };
+    // Verify framing, authentication, authorization and rendered head size
+    // before touching even a hot cache entry.
+    let route = plan.select(until).await.map_err(|error| {
+        let (status, rep) = match error {
+            dns::Error::Denied => (http::Error::Forbidden, 2),
+            dns::Error::NxDomain | dns::Error::NoData => (http::Error::Gateway, 4),
+            dns::Error::Timeout => (http::Error::Timeout, 4),
+            _ => return gateway(),
+        };
+        match protocol {
+            Protocol::Http(_) => status.response().into_bytes(),
+            Protocol::Socks(_) => socks::failure(rep),
+        }
+    })?;
     if Instant::now() >= until {
         return Err(Vec::new());
     }

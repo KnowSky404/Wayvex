@@ -37,7 +37,7 @@ absolute. Use trusted regular UTF-8 files up to 64 KiB each. At startup the
 proxy evaluates each allowed destination against the same snapshot.
 Direct selects the approved local endpoint. Route selects the outlet with
 the exact candidate ID. Reject, unavailable and unmapped routes deny without dialing.
-Restart to reload. There is no local DNS, proxy discovery, or second attempt.
+Restart to reload. Local DNS is disabled by default. No proxy discovery or second attempt.
 
 Wait for `proxy ready` on stderr. Choose `http`, `https`, `socks5`, `socks5h` or
 `mixed` in the listen line. Mixed peeks once without consuming the byte.
@@ -45,6 +45,47 @@ Wait for `proxy ready` on stderr. Choose `http`, `https`, `socks5`, `socks5h` or
 Anything else closes the connection. There is no TLS detection, protocol
 retry or system routing change. The existing offline
 commands and help retain their exact output.
+
+## Explicit loopback DNS
+
+The development build adds [DNS grants](../docs/specs/alpha2-dns.md).
+The published Alpha.1 binary cannot read these settings. Use an isolated
+host with an owned, non-forwarding DNS fixture and synthetic TCP origins.
+UDP and TCP must reach the same fixture. DNS here is unauthenticated.
+
+```text
+proxy 1
+listen mixed 127.0.0.1:1080
+resolver 127.0.0.1:15353
+allow origin.test:18080 dns A 127.0.0.2 127.0.0.3
+allow other.test:18080 dns AAAA ::1
+default direct
+```
+
+- Put exactly one numeric loopback resolver immediately after the listener
+  if and only if a DNS grant exists. Each grant names one exact ASCII
+  authority under `.test` and 1–8 distinct bare loopback IPs matching
+  the query type. Use brackets only around IPv6 in socket addresses.
+  Keep all potential target sockets separate from the listener, resolver
+  and every outlet. The grant gives no access by literal IP.
+- Choose Direct, SOCKS5 or a mixed outlet fixed to SOCKS5. A v1 policy
+  must authorize the name and **every** configured IP for Direct or
+  the same SOCKS5 candidate. Authentication, framing and authorization
+  precede lookup. Static pins, numeric grants and delegated names make
+  no local queries. No ambient resolver, hosts file or startup query.
+- On a miss the proxy sends one nonrecursive A or AAAA question. Only a
+  matching, truncated UDP reply with the complete question and no records
+  permits one TCP query to the same peer. Require 1–8 unique answers for
+  that name and type, all approved. Reject aliases and extra sections.
+  Select the first configured IP present, even if the reply orders them
+  differently. Dial once. SOCKS5 receives the selected IP and original
+  port. HTTP forwarding keeps the normalized name and port in Host.
+- Each grant shares one positive answer until its shortest TTL expires,
+  capped at 60 seconds. Zero TTL serves only this request. Waiting for an
+  in-flight lookup and both transports share one second within setup.
+  Never cache a failure, retry another IP or return expired data.
+  Stop the process to clear all entries. To roll back, restore the last
+  reviewed binary and matching configuration together.
 
 ## HTTP outlet
 
@@ -142,7 +183,7 @@ outlet chosen socks5 127.0.0.1:18081
 default via chosen
 ```
 
-- `socks5` sends the pinned IP and requested port. Pins are exact,
+- `socks5` sends the pinned or DNS-selected IP and requested port. Pins are exact,
   compiled at startup and available to HTTP and SOCKS clients.
   For HTTP clients use synthetic names under `.test`. A v1 policy must
   select the same SOCKS5 candidate for both the name and its pinned IP.
@@ -262,7 +303,8 @@ HTTP/1.1 exchange with exactly one matching Host. On no-auth listeners a client
 `Proxy-Authorization` field causes a 400 response before dialing,
 including on CONNECT. Heads are limited to
 16 KiB and 64 fields, with printable ASCII and CRLF. HTTP authorities
-for Direct remain numeric, even on a mixed listener.
+for Direct must be numeric unless an explicit DNS grant applies. A static
+pin alone cannot authorize Direct HTTP, including on a mixed listener.
 
 - CONNECT requires an explicit port, no body framing, origin credentials or
   upgrades. A successful Direct dial or confirmed upstream CONNECT opens a bidirectional tunnel.
@@ -319,6 +361,17 @@ Python ssl with TLS 1.3 and the Python cryptography package. They generate tempo
 synthetic test CAs, chains, keys and credentials. No test secrets are checked
 in. See the [dependency and notice record](DEPENDENCIES.md) for the
 reviewed Linux build inputs and test versions.
+
+For D3, also run the five explicit [DNS transport tests](DEPENDENCIES.md)
+and the independent CLI fixture on owned IPv4 and IPv6 loopback.
+
+```sh
+python3 -B proxy/dns_loopback.py proxy/target/debug/wayvex
+```
+
+It checks DNS peers and dial counts separately with strace, exercises
+A and AAAA across resolver families, and covers authentication, policy,
+truncation, timeout, cancellation, cache expiry and single-address dialing.
 
 ## BAP4 matrix
 
