@@ -60,3 +60,69 @@ async fn session_tasks_are_joined() {
     assert_eq!(metrics.num_alive_tasks(), 0);
     TcpListener::bind(address).await.unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires isolated loopback DNS and TCP"]
+async fn dns_waiters_share_the_session_cap_and_cancel_on_stop() {
+    use tokio::net::UdpSocket;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = origin.local_addr().unwrap();
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let resolver = tcp.local_addr().unwrap();
+    let udp = UdpSocket::bind(resolver).await.unwrap();
+    let name = format!("origin.test:{}", target.port());
+    let settings = format!(
+        "proxy 1\nlisten http {address}\nresolver {resolver}\n\
+         allow {name} dns A 127.0.0.1\ndefault direct"
+    );
+    let config = Config::parse(&settings, |_| None).unwrap();
+    let metrics = Handle::current().metrics();
+    assert_eq!(metrics.num_alive_tasks(), 0);
+    let (stop, stopped) = oneshot::channel();
+    let server = serve_on(listener, config, async { stopped.await.unwrap() });
+    let driver = async {
+        let head = format!("CONNECT {name} HTTP/1.1\r\nHost: {name}\r\n\r\n");
+        let mut pending = Vec::new();
+        for _ in 0..32 {
+            let mut client = TcpStream::connect(address).await.unwrap();
+            client.write_all(head.as_bytes()).await.unwrap();
+            pending.push(client);
+        }
+        let mut packet = [0; 513];
+        let (size, source) = udp.recv_from(&mut packet).await.unwrap();
+        assert_eq!(size, 29);
+        assert!(source.ip().is_loopback());
+        let mut excess = TcpStream::connect(address).await.unwrap();
+        assert_eq!(excess.read(&mut packet).await.unwrap(), 0);
+        assert_eq!(metrics.num_alive_tasks(), 32);
+        stop.send(()).unwrap();
+        for mut client in pending {
+            assert_eq!(client.read(&mut packet).await.unwrap(), 0);
+        }
+        // A single outstanding query owned by a session. No queued retry,
+        // fallback or target connection can survive cancellation.
+        UdpSocket::bind(source).await.unwrap();
+        let unexpected = async {
+            tokio::select! {
+                _ = udp.recv_from(&mut packet) => panic!("extra query"),
+                _ = tcp.accept() => panic!("unexpected TCP fallback"),
+                _ = origin.accept() => panic!("premature dial"),
+            }
+        };
+        assert!(
+            timeout(Duration::from_millis(20), unexpected)
+                .await
+                .is_err()
+        );
+    };
+    timeout(Duration::from_secs(2), async {
+        let (result, ()) = tokio::join!(server, driver);
+        result.unwrap();
+    })
+    .await
+    .unwrap();
+    assert_eq!(metrics.num_alive_tasks(), 0);
+    TcpListener::bind(address).await.unwrap();
+}
