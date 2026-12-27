@@ -38,7 +38,9 @@ survives. Reject, unavailable and unmapped routes deny without dialing.
 Restart to reload. There is no DNS, proxy discovery, or second attempt.
 
 Wait for `proxy ready` on stderr. Each client connection supports one
-HTTP/1.1 exchange with exactly one matching Host. Heads are limited to
+HTTP/1.1 exchange with exactly one matching Host. A client
+`Proxy-Authorization` field causes a 400 response before dialing,
+including on CONNECT. Heads are limited to
 16 KiB and 64 fields, with printable ASCII and CRLF. Other listener modes,
 proxy chains and hostnames remain unsupported. No system routes change.
 The existing offline commands and help retain their exact output.
@@ -49,7 +51,7 @@ The existing offline commands and help retain their exact output.
   Use an absolute HTTP URL such as `http://127.0.0.1:18080/test?x=1`.
   An omitted port means 80. Wayvex sends only the path and query to the
   allowed origin, regenerates Host, and sets Connection to close. Hop
-  fields and proxy credentials are discarded. Origin Authorization is
+  fields are stripped in both directions. Origin Authorization is
   preserved on forward requests. Never use real secrets on this plaintext
   listener. No pipelining, Expect, request transfer coding or upgrades.
 - The origin must return a final HTTP/1.1 response. Interim responses and

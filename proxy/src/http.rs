@@ -50,6 +50,14 @@ fn parse(head: &[u8], early: Vec<u8>) -> Result<(SocketAddr, Exchange), Error> {
         Err(httparse::Error::TooManyHeaders) => return Err(Large),
         _ => return Err(Bad),
     }
+    // This listener accepts no proxy credentials, even on a nominated hop field.
+    if request
+        .headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case("proxy-authorization"))
+    {
+        return Err(Bad);
+    }
     match request.method {
         Some("CONNECT") => (),
         Some("GET" | "HEAD" | "POST") => {
@@ -69,15 +77,8 @@ fn parse(head: &[u8], early: Vec<u8>) -> Result<(SocketAddr, Exchange), Error> {
                 let value = std::str::from_utf8(field.value).map_err(|_| Bad)?;
                 host = Some(authority(value).ok_or(Bad)?);
             }
-            "host"
-            | "content-length"
-            | "transfer-encoding"
-            | "expect"
-            | "upgrade"
-            | "trailer"
-            | "te"
-            | "proxy-authorization"
-            | "authorization" => return Err(Bad),
+            "host" | "content-length" | "transfer-encoding" | "expect" | "upgrade" | "trailer"
+            | "te" | "authorization" => return Err(Bad),
             "connection" | "proxy-connection"
                 if !field.value.eq_ignore_ascii_case(b"keep-alive")
                     && !field.value.eq_ignore_ascii_case(b"close") =>

@@ -271,10 +271,22 @@ class Forward(Fixture):
                              (3, b"", b"invalid proxy configuration\n"))
         self.no_dial()
 
+    def test_proxy_credentials_rejected_before_dial(self):
+        self.start("direct")
+        for method, fields, tail in (
+            ("GET", b"Proxy-Authorization: sensitive\r\n", b""),
+            ("HEAD", b"pRoXy-AuThOrIzAtIoN: sensitive\r\n", b""),
+            ("POST", b"Connection: Proxy-Authorization\r\nProxy-Authorization: sensitive\r\n"
+                     b"Content-Length: 3\r\n", b"abc"),
+        ):
+            with self.subTest(method=method):
+                self.reject(self.request(method, fields=fields, tail=tail), 400)
+                self.no_dial()
+
     def test_hops_query_and_one_request(self):
         self.start("direct")
         wire = self.request(path="?a=%2F", fields=(
-            b"Proxy-Authorization: sensitive\r\nConnection: X-Private, keep-alive\r\n"
+            b"Connection: X-Private, keep-alive\r\n"
             b"X-Private: sensitive\r\nAuthorization: origin-only\r\n"
             b"Keep-Alive: sensitive\r\nProxy-Connection: close\r\n"
         ), tail=self.request())
@@ -283,7 +295,8 @@ class Forward(Fixture):
                                 "Authorization: origin-only\r\nConnection: close\r\n\r\n").encode())
         self.assertFalse(select.select([peer], [], [], 0.1)[0])
         peer.sendall(b"HTTP/1.1 200 OK\r\nX-Secret: sensitive\r\nConnection: X-Secret\r\n"
-                     b"Proxy-Authenticate: sensitive\r\nContent-Length: 4\r\n\r\npongEXTRA")
+                     b"Proxy-Authenticate: sensitive\r\nProxy-Authorization: sensitive\r\n"
+                     b"Content-Length: 4\r\n\r\npongEXTRA")
         self.assertEqual(receive(client),
                          b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong")
         self.no_dial()
