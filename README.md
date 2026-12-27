@@ -5,9 +5,10 @@ of Ordo. It evaluates local policy snapshots and synthetic health data offline.
 The default build only describes decisions. It never resolves names,
 contacts an endpoint or changes system routes.
 
-The separate [opt-in proxy build](proxy/README.md) implements the first
-[Alpha](docs/specs/alpha-runtime.md) slice. It accepts HTTP/1.1 CONNECT
-and opens one Direct TCP tunnel to an allowed numeric loopback endpoint.
+The separate [opt-in proxy build](proxy/README.md) supports the HTTP portion
+of [BAP1](docs/specs/alpha-runtime.md). It forwards one HTTP/1.1 GET, HEAD
+or fixed-length POST, or opens a CONNECT tunnel. Direct destinations are
+restricted to explicitly allowed numeric loopback endpoints.
 Use it only in an isolated, trusted test environment.
 
 ## Build and verify

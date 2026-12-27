@@ -32,3 +32,7 @@ path = "../tests/cli_policy.rs"
 [[test]]
 name = "cli_trace"
 path = "../tests/cli_trace.rs"
+
+[target.'cfg(unix)'.dependencies]
+# Use the platform's nonblocking open flag for trusted configuration files.
+libc = "=0.2.192"
