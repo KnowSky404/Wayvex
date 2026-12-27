@@ -1,9 +1,11 @@
 """Opt-in Linux acceptance using only owned loopback TCP peers and synthetic bytes."""
 
 import concurrent.futures
+import ipaddress
 import os
 import pathlib
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -15,10 +17,10 @@ BINARY = pathlib.Path(sys.argv.pop(1)).resolve()
 OK = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 
 
-def listen():
-    sock = socket.socket()
+def listen(host="127.0.0.1"):
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
+    sock.bind((host, 0))
     sock.listen()
     sock.settimeout(5)
     return sock
@@ -43,7 +45,7 @@ class Fixture(unittest.TestCase):
         with listen() as reserve:
             self.listen = reserve.getsockname()
 
-    def start(self, action=None):
+    def start(self, action=None, mode="http", allowed=None):
         selection = "default direct"
         if action:
             selection = "policy policy.wvx"
@@ -51,8 +53,10 @@ class Fixture(unittest.TestCase):
                 f"wayvex 1 100 10\ncandidate a {action}\ngroup g a\ndefault g\n"
             )
         conf = self.root / "proxy.conf"
+        host, port = self.listen[:2]
+        bind = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
         conf.write_text(
-            f"proxy 1\nlisten http 127.0.0.1:{self.listen[1]}\nallow {self.addr}\n{selection}\n"
+            f"proxy 1\nlisten {mode} {bind}\nallow {allowed or self.addr}\n{selection}\n"
         )
         self.launch(conf)
 
@@ -82,7 +86,8 @@ class Fixture(unittest.TestCase):
             proc.stdout.close()
 
     def client(self):
-        sock = self.enterContext(socket.socket())
+        family = socket.AF_INET6 if ":" in self.listen[0] else socket.AF_INET
+        sock = self.enterContext(socket.socket(family))
         sock.settimeout(8)
         sock.connect(self.listen)
         return sock
@@ -126,8 +131,8 @@ class Connect(Fixture):
 
     def test_invalid_config_never_starts(self):
         config = self.root / "invalid"
-        for line in ("listen mixed 127.0.0.1:1000", "listen http 0.0.0.0:1000",
-                     "listen http 127.0.0.1:1000 sensitive", "listen socks5 [::1]:1000",
+        for line in ("listen mixed 0.0.0.0:1000", "listen http 0.0.0.0:1000",
+                     "listen http 127.0.0.1:1000 sensitive", "listen socks5 [::]:1000",
                      "listen https [::1]:1000", "sensitive" * 8192):
             config.write_text(f"proxy 1\n{line}\nallow {self.addr}\ndefault direct\n")
             run = subprocess.run([BINARY, "serve", config], capture_output=True, timeout=3)
@@ -406,6 +411,217 @@ class Forward(Fixture):
         self.stop()
         self.start("reject")
         self.reject(self.request("POST", fields=b"Content-Length: 3\r\n", tail=b"abc"), 403)
+        self.no_dial()
+
+
+class MixedForward(Forward):
+    def start(self, action=None):
+        super().start(action, mode="mixed")
+
+
+class Socks(Fixture):
+    HELLO = b"\x05\x01\x00"
+
+    def request(self, domain=None):
+        host, port = self.target.getsockname()[:2]
+        if domain is None:
+            address = ipaddress.ip_address(host)
+            field = bytes([1 if address.version == 4 else 4]) + address.packed
+        else:
+            field = bytes([3, len(domain)]) + domain
+        return b"\x05\x01\x00" + field + port.to_bytes(2, "big")
+
+    def negotiated(self):
+        client = self.client()
+        client.sendall(self.HELLO)
+        self.assertEqual(receive(client, 2), b"\x05\x00")
+        return client
+
+    def failure(self, request, code):
+        client = self.negotiated()
+        client.sendall(request)
+        self.assertEqual(receive(client, 10), bytes([5, code, 0, 1]) + bytes(6))
+
+    def check_success(self, client):
+        peer, source = self.target.accept()
+        self.enterContext(peer)
+        peer.settimeout(5)
+        ip = ipaddress.ip_address(source[0])
+        reply = bytes([5, 0, 0, 1 if ip.version == 4 else 4]) + ip.packed + source[1].to_bytes(2, "big")
+        self.assertEqual(receive(client, len(reply)), reply)
+        return peer
+
+    def tunnel(self, domain=None):
+        with self.client() as client:
+            early = b"\x00\xffearly"
+            client.sendall(self.HELLO + self.request(domain) + early)
+            self.assertEqual(receive(client, 2), b"\x05\x00")
+            with self.check_success(client) as peer:
+                client.shutdown(socket.SHUT_WR)
+                self.assertEqual(receive(peer), early)
+                peer.sendall(b"after eof")
+                peer.shutdown(socket.SHUT_WR)
+                self.assertEqual(receive(client), b"after eof")
+        self.no_dial()
+
+    def test_aliases_and_mixed_ipv4_ipv6(self):
+        for host in ("127.0.0.1", "::1"):
+            if host == "::1":
+                self.target = self.enterContext(listen(host))
+                self.addr = f"[::1]:{self.target.getsockname()[1]}"
+                with listen(host) as reserve:
+                    self.listen = reserve.getsockname()
+            for mode in ("socks5", "socks5h", "mixed"):
+                with self.subTest(host=host, mode=mode):
+                    self.start("direct", mode)
+                    self.tunnel()
+                    self.stop()
+
+    def test_explicit_pin_only(self):
+        pin = f"origin.test:{self.target.getsockname()[1]} 127.0.0.1"
+        for mode in ("socks5", "socks5h", "mixed"):
+            self.start("direct", mode, pin)
+            self.tunnel(b"OrIgIn.Test")
+            self.failure(self.request(), 2)
+            self.failure(self.request(b"unknown.test"), 2)
+            self.failure(self.request(b"127.0.0.1"), 8)
+            self.no_dial()
+            self.stop()
+
+    def test_fragmented_and_early_success_forbidden(self):
+        self.start(mode="mixed")
+        client = self.client()
+        for byte in self.HELLO:
+            client.sendall(bytes([byte]))
+        self.assertEqual(receive(client, 2), b"\x05\x00")
+        packet = self.request()
+        for byte in packet[:-1]:
+            client.sendall(bytes([byte]))
+        self.assertFalse(select.select([client, self.target], [], [], 0.1)[0])
+        client.sendall(packet[-1:])
+        peer = self.check_success(client)
+        peer.shutdown(socket.SHUT_WR)
+        self.assertEqual(client.recv(1), b"")
+        client.sendall(b"reverse")
+        client.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive(peer), b"reverse")
+        self.no_dial()
+
+    def test_mixed_offers_choose_only_advertised_no_auth(self):
+        self.start(mode="mixed")
+        for methods in (b"\x00\x01", b"\x02\x00", b"\x00\x02", b"\x00\x00",
+                        b"\x01" * 254 + b"\x00"):
+            with self.client() as client:
+                client.sendall(bytes([5, len(methods)]) + methods + self.request())
+                self.assertEqual(receive(client, 2), b"\x05\x00")
+                with self.check_success(client) as peer:
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(receive(peer), b"")
+        self.no_dial()
+
+    def test_default_curl_negotiation(self):
+        self.start(mode="mixed")
+        proxy = f"socks5h://127.0.0.1:{self.listen[1]}"
+        # No curl configuration, environment proxy settings or authentication flags.
+        with subprocess.Popen(
+            [shutil.which("curl") or "curl", "-q", "--silent", "--max-time", "4",
+             "--noproxy", "", "--proxy", proxy, f"http://{self.addr}/ping"],
+            env={}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as curl:
+            self.assertIn(self.target, select.select([self.target, curl.stderr], [], [], 5)[0])
+            with self.target.accept()[0] as peer:
+                peer.settimeout(3)
+                with peer.makefile("rb") as request:
+                    self.assertEqual(request.readline(), b"GET /ping HTTP/1.1\r\n")
+                    for _ in range(64):
+                        if request.readline(16384) == b"\r\n":
+                            break
+                    else:
+                        self.fail("incomplete curl request")
+                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong")
+            self.assertEqual(curl.communicate(timeout=5), (b"pong", b""))
+            self.assertEqual(curl.returncode, 0)
+        self.no_dial()
+
+    def test_rejections(self):
+        self.start(mode="socks5")
+        for methods in (b"", b"\x01", b"\x02", b"\x01\x02", b"\xff" * 255):
+            with self.client() as client:
+                client.sendall(bytes([5, len(methods)]) + methods)
+                self.assertEqual(receive(client), b"\x05\xff")
+        req = self.request()
+        for cmd in (2, 3, 255):
+            self.failure(bytes([5, cmd]) + req[2:], 7)
+        for invalid, code in ((b"\x04" + req[1:], 1), (b"\x05\x01\x01" + req[3:], 1),
+                              (req[:3] + b"\x09", 8), (req[:-2] + b"\0\0", 1),
+                              (self.request(b""), 8), (self.request(b"a\x00.test"), 8),
+                              (self.request(b"unmapped.test"), 2)):
+            self.failure(invalid, code)
+        for packet in (req, self.request(b"origin.test"), req[:3] + bytes([4]) + bytes(16) + req[-2:]):
+            for cut in range(len(packet)):
+                with self.negotiated() as client:
+                    client.sendall(packet[:cut])
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(receive(client), bytes([5, 1, 0, 1]) + bytes(6))
+        self.no_dial()
+
+    def test_policy_and_refusal(self):
+        self.start("reject", "socks5h")
+        self.failure(self.request(), 2)
+        self.no_dial()
+        self.stop()
+        with socket.socket() as reserved:
+            reserved.bind(("127.0.0.1", 0))
+            port = reserved.getsockname()[1]
+            self.start(mode="mixed", allowed=f"127.0.0.1:{port}")
+            self.failure(self.request()[:-2] + port.to_bytes(2, "big"), 5)
+            self.no_dial()
+
+    def test_mixed_one_listener(self):
+        self.start(mode="mixed")
+        self.tunnel()
+        client, peer = self.establish(b"tunnel")
+        self.assertEqual(receive(peer, 6), b"tunnel")
+        client.close()
+        peer.close()
+        client = self.client()
+        client.sendall(f"GET http://{self.addr}/ HTTP/1.1\r\nHost: {self.addr}\r\n\r\n".encode())
+        peer = self.enterContext(self.target.accept()[0])
+        peer.settimeout(5)
+        head = f"GET / HTTP/1.1\r\nHost: {self.addr}\r\nConnection: close\r\n\r\n".encode()
+        self.assertEqual(receive(peer, len(head)), head)
+        peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        self.assertTrue(receive(client).endswith(b"\r\n\r\nok"))
+        self.reject(self.head + b"Proxy-Authorization: sensitive\r\n\r\n", 400)
+        for invalid in (b"\x16", b"\x04", b"\x00"):
+            with self.client() as invalid_client:
+                invalid_client.sendall(invalid)
+                try:
+                    self.assertEqual(invalid_client.recv(1), b"")
+                except ConnectionResetError:
+                    pass
+        self.no_dial()
+
+    def test_cancel_before_and_after_negotiation(self):
+        self.start(mode="mixed")
+        waiting = self.client()
+        pending = self.negotiated()
+        self.process.terminate()
+        for sock in (waiting, pending):
+            sock.settimeout(1)
+            self.assertEqual(receive(sock), b"")
+        self.no_dial()
+
+    def test_shared_setup_deadline(self):
+        self.start(mode="mixed")
+        client = self.client()
+        before = time.monotonic()
+        time.sleep(2)
+        client.sendall(self.HELLO)
+        self.assertEqual(receive(client, 2), b"\x05\x00")
+        client.sendall(self.request()[:-1])
+        self.assertEqual(receive(client), b"")
+        self.assertAlmostEqual(time.monotonic() - before, 5, delta=1)
         self.no_dial()
 
 

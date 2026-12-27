@@ -1,6 +1,6 @@
-# HTTP/1.1 to Direct
+# HTTP and SOCKS5 to Direct
 
-This is the HTTP slice of [BAP1](../docs/specs/alpha-runtime.md#ordered-acceptance).
+This build covers the plaintext listeners in [BAP1](../docs/specs/alpha-runtime.md#ordered-acceptance).
 Use only on a trusted, isolated host with synthetic data. Any local process
 able to reach this unauthenticated listener can access the allowed ports.
 Do not allow a sensitive service or an endpoint that can forward elsewhere.
@@ -28,7 +28,7 @@ default direct
 ```
 
 Supply one listener and 1–128 unique allow entries. Use numeric loopback
-addresses only, brackets for IPv6, decimal ports 1–65535 without leading
+socket addresses, brackets for IPv6, decimal ports 1–65535 without leading
 zeroes, and one ASCII space between tokens. Do not list the listener.
 Replace the last line with `policy policy.wvx` to intersect the allowlist
 with a v1 snapshot. Paths are relative to the configuration directory unless
@@ -37,13 +37,49 @@ proxy evaluates each allowed IP against the same snapshot. Only Direct
 survives. Reject, unavailable and unmapped routes deny without dialing.
 Restart to reload. There is no DNS, proxy discovery, or second attempt.
 
-Wait for `proxy ready` on stderr. Each client connection supports one
+Wait for `proxy ready` on stderr. Choose `http`, `socks5`, `socks5h` or
+`mixed` in the listen line. Mixed peeks once without consuming the byte.
+0x05 selects SOCKS5 and an uppercase ASCII method initial selects HTTP.
+Anything else closes the connection. There is no TLS detection, protocol
+retry, upstream proxy, or system routing change. The existing offline
+commands and help retain their exact output.
+
+## SOCKS5
+
+Both SOCKS spellings use the same [RFC 1928 CONNECT](https://www.rfc-editor.org/rfc/rfc1928.html#section-6)
+subset. Under [method negotiation](https://www.rfc-editor.org/rfc/rfc1928.html#section-3),
+this trusted no-auth listener selects 00 whenever the complete offer
+includes it, even alongside GSSAPI or username/password. Method IDs
+advertise capabilities. No credentials are exchanged. An offer without
+00 receives FF. Clients requiring authentication must omit 00. A future
+listener requiring authentication must never fall back to no-auth.
+BIND and UDP return 07. Unsupported address types return 08. Policy denial
+returns 02. Success reports the actual local socket address and port of
+the established Direct connection. A setup timeout closes the stream.
+
+Use numeric IPv4 or IPv6 destinations from the allowlist. For an owned
+synthetic domain, a SOCKS or mixed listener also accepts a separate entry
+with the exact name and port followed by a pinned loopback IP, for example
+
+```text
+allow origin.test:18080 127.0.0.1
+```
+
+A pin uses a bare IPv4 or IPv6 address and preserves the requested port.
+Match ASCII host labels case-insensitively. Unmapped names fail without
+DNS. A name entry grants no access by numeric address. If a v1 policy is
+configured, both the name and its pinned IP must independently select
+Direct. The client decides whether it sends a name or an address. The
+listener cannot recover a name already resolved by the client.
+
+## HTTP
+
+Each HTTP client connection supports one
 HTTP/1.1 exchange with exactly one matching Host. A client
 `Proxy-Authorization` field causes a 400 response before dialing,
 including on CONNECT. Heads are limited to
-16 KiB and 64 fields, with printable ASCII and CRLF. Other listener modes,
-proxy chains and hostnames remain unsupported. No system routes change.
-The existing offline commands and help retain their exact output.
+16 KiB and 64 fields, with printable ASCII and CRLF. HTTP authorities
+remain numeric, even on a mixed listener.
 
 - CONNECT requires an explicit port, no body framing, credentials or
   upgrades. A successful dial opens a bidirectional tunnel.
@@ -63,6 +99,8 @@ The existing offline commands and help retain their exact output.
   Truncation or malformed framing after the head closes the stream without
   a second response or a fabricated terminating chunk.
 
+## Shared lifecycle
+
 At most 32 sessions share the listener. Excess connections close immediately.
 Setup has five seconds. Only successful payload writes refresh the 30-second
 idle deadline. Each direction has a 16 KiB buffer. On Linux SIGINT or SIGTERM
@@ -80,8 +118,8 @@ cargo test --manifest-path proxy/Cargo.toml --frozen
 python3 -B proxy/loopback.py proxy/target/debug/wayvex
 ```
 
-Only the last command uses sockets. It requires Linux and Python 3.11+.
-It creates its own IPv4 loopback endpoints and exercises the built CLI,
+Only the last command uses sockets. It requires Linux, Python 3.11+ and curl with SOCKS support.
+It creates its own IPv4 and IPv6 loopback endpoints and exercises the built CLI,
 including deadline expiry in real time. Offline tests cover IPv6 syntax,
 every head split, size limits, policy and the shared CLI goldens.
 

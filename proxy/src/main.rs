@@ -3,9 +3,9 @@ mod http;
 #[path = "../../src/main.rs"]
 mod offline;
 mod relay;
+mod socks;
 
-use config::Config;
-use http::Exchange;
+use config::{Config, Destination, Listener, Protocol};
 use std::{env, io, path::Path, process::ExitCode, sync::Arc, time::Duration};
 use tokio::{
     io::AsyncWriteExt,
@@ -19,21 +19,63 @@ const MAX_SESSIONS: usize = 32;
 const SETUP: Duration = Duration::from_secs(5);
 const GRACE: Duration = Duration::from_secs(2);
 
+enum Exchange {
+    Tunnel(Vec<u8>),
+    Forward(http::Forward),
+}
+
+async fn select_protocol(client: &TcpStream, listener: Listener) -> Option<Protocol> {
+    match listener {
+        Listener::Fixed(protocol) => Some(protocol),
+        Listener::Mixed => {
+            let mut first = [0];
+            if client.peek(&mut first).await.ok()? != 1 {
+                return None;
+            }
+            match first[0] {
+                5 => Some(Protocol::Socks),
+                b'A'..=b'Z' => Some(Protocol::Http),
+                _ => None,
+            }
+        }
+    }
+}
+
 async fn establish(
     client: &mut TcpStream,
     config: &Config,
+    protocol: Protocol,
     until: Instant,
-) -> Result<(TcpStream, http::Exchange), http::Error> {
-    let (target, exchange) = http::receive(client).await?;
-    if !config.direct.contains(&target) {
-        return Err(http::Error::Forbidden);
-    }
+) -> Result<(TcpStream, Exchange), Vec<u8>> {
+    let (requested, exchange) = match protocol {
+        Protocol::Http => {
+            let (addr, exchange) = http::receive(client)
+                .await
+                .map_err(|e| e.response().into_bytes())?;
+            (Destination::Address(addr), exchange)
+        }
+        Protocol::Socks => (socks::receive(client).await?, Exchange::Tunnel(Vec::new())),
+    };
+    let Some(&target) = config.direct.get(&requested) else {
+        return Err(match protocol {
+            Protocol::Http => http::Error::Forbidden.response().into_bytes(),
+            Protocol::Socks => socks::failure(2),
+        });
+    };
     if Instant::now() >= until {
-        return Err(http::Error::Timeout);
+        return Err(Vec::new());
     }
     let peer = TcpStream::connect(target)
         .await
-        .map_err(|_| http::Error::Gateway)?;
+        .map_err(|err| match protocol {
+            Protocol::Http => http::Error::Gateway.response().into_bytes(),
+            Protocol::Socks => socks::failure(match err.kind() {
+                io::ErrorKind::ConnectionRefused => 5,
+                io::ErrorKind::NetworkUnreachable => 3,
+                io::ErrorKind::HostUnreachable => 4,
+                _ => 1,
+            }),
+        })?;
     Ok((peer, exchange))
 }
 
@@ -43,26 +85,44 @@ async fn session(
     mut stop: watch::Receiver<()>,
     until: Instant,
 ) {
+    // One absolute setup deadline covers classification, negotiation, dial and reply.
+    let protocol = tokio::select! {
+        biased;
+        _ = stop.changed() => return,
+        _ = sleep_until(until) => return,
+        selected = select_protocol(&client, config.listener) => match selected {
+            Some(protocol) => protocol,
+            None => return,
+        },
+    };
     let result = tokio::select! {
         biased;
         _ = stop.changed() => return,
-        _ = sleep_until(until) => Err(http::Error::Timeout),
-        result = establish(&mut client, &config, until) => result,
+        _ = sleep_until(until) => Err(Vec::new()),
+        result = establish(&mut client, &config, protocol, until) => result,
     };
     if Instant::now() >= until {
-        let _ = client.try_write(http::Error::Timeout.response().as_bytes());
+        if protocol == Protocol::Http {
+            let _ = client.try_write(http::Error::Timeout.response().as_bytes());
+        }
         return;
     }
-    let error;
-    let reply = match &result {
-        Ok((_, Exchange::Tunnel(_))) => http::OK,
+    let socks_reply;
+    let reply: &[u8] = match &result {
         Ok((_, Exchange::Forward(_))) => &[],
-        Err(reason) => {
-            error = reason.response();
-            error.as_bytes()
-        }
+        Ok((peer, Exchange::Tunnel(_))) => match protocol {
+            Protocol::Http => http::OK,
+            Protocol::Socks => {
+                let Ok(bound) = peer.local_addr() else {
+                    return;
+                };
+                socks_reply = socks::connected(bound);
+                &socks_reply
+            }
+        },
+        Err(bytes) => bytes,
     };
-    // Once a reply starts, never append a second status on timeout.
+    // Once a reply starts, never append another status on timeout.
     tokio::select! {
         biased;
         _ = stop.changed() => return,

@@ -1,7 +1,8 @@
 mod fields;
 mod forward;
+use crate::Exchange;
 use crate::config::authority;
-use forward::Forward;
+pub use forward::Forward;
 use std::net::SocketAddr;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -27,11 +28,6 @@ impl Error {
         };
         format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
     }
-}
-
-pub enum Exchange {
-    Tunnel(Vec<u8>),
-    Forward(Forward),
 }
 
 pub async fn receive(
