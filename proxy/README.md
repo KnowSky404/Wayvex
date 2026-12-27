@@ -1,9 +1,9 @@
 # TCP proxy listeners and outlets
 
-This build covers the [plaintext paths and the TLS part of BAP3](../docs/specs/alpha-runtime.md#ordered-acceptance).
-Proxy client authentication remains pending.
-Use only on a trusted, isolated host with synthetic data. Any local process
-able to reach this unauthenticated listener can access the allowed ports.
+This build covers [plaintext, TLS and hop authentication through BAP3](../docs/specs/alpha-runtime.md#ordered-acceptance).
+Use only on a trusted, isolated host with synthetic data. When authentication
+is omitted, any local process able to reach the listener can access the
+allowed ports.
 Do not allow a sensitive service or an endpoint that can forward elsewhere.
 Only HTTPS encrypts a proxy hop. Tunnel contents are opaque.
 
@@ -151,7 +151,7 @@ default via chosen
   lowercase `.test` name. The fixture must enforce its own local mapping.
   Neither mode converts an IP literal to a name.
 
-Wayvex offers only method 00, issues one CONNECT and waits for a complete
+By default Wayvex offers only method 00, issues one CONNECT and waits for a complete
 successful reply, including the IPv4, IPv6 or domain bound address and
 two-byte port. A zero bound port is allowed. Bound addresses are never
 resolved or used as routing instructions. No client payload or HTTP request
@@ -173,7 +173,7 @@ default via chosen
 ```
 
 Here both HTTP and SOCKS clients reach the upstream using SOCKS5. The
-last token must be `http`, `socks5` or `socks5h`. The selected adapter's
+member after the address must be `http`, `socks5` or `socks5h`. The selected adapter's
 grant, pin and DNS rules apply unchanged. The listener's first byte
 only determines the inbound protocol. Wayvex never probes the upstream
 or switches protocols after a refusal.
@@ -184,15 +184,58 @@ candidate for each permitted destination. A failed dial or handshake
 cannot select another group member. Nested outlets and member lists
 are invalid. Use `default direct` or a Direct policy decision for Direct.
 
+## Hop authentication
+
+Authentication is optional and independent on each listener and outlet.
+To require it, append exactly one `auth METHOD FILE` suffix to that row.
+Use separate, freshly generated synthetic credentials for each hop. For
+example, with the test certificates above and an owned SOCKS fixture
+
+```text
+proxy 1
+listen https 127.0.0.1:1080 listener.key listener.der intermediate.der auth basic inbound.txt
+allow 127.0.0.1:18080
+outlet chosen socks5 127.0.0.1:18081 auth rfc1929 outbound.txt
+default via chosen
+```
+
+- Use `auth basic FILE` only with `https`. Send one
+  [Basic](https://www.rfc-editor.org/rfc/rfc7617.html) Proxy-Authorization
+  header. Missing, duplicate or invalid credentials on a parsed request
+  receive a local 407 before policy lookup or dialing. The upstream
+  receives only its own configured header, once, after TLS verification.
+  An upstream 407 fails the exchange without retry or challenge forwarding.
+- Use `auth rfc1929 FILE` only with `socks5`, `socks5h` or a mixed **outlet**
+  explicitly selecting either. Require method 02 exclusively and successful
+  [RFC 1929](https://www.rfc-editor.org/rfc/rfc1929.html) negotiation
+  before CONNECT. This sends cleartext credentials. Trust both endpoints
+  and the isolated numeric loopback path. The password does not authenticate
+  the server. Never use a real password.
+- Plain HTTP and mixed listeners reject auth settings. A mixed HTTP outlet
+  also rejects them. Omit the suffix for the original no-auth behavior.
+  A configured method never falls back to no-auth.
+- File contents are `username:password` with one optional final LF. Each
+  part is 1–255 printable ASCII bytes. The first colon separates the parts.
+  Keep secrets out of configuration, arguments, logs and source. Use a
+  trusted directory and the same Linux ownership, permissions and link
+  restrictions as for a private key. The file must be regular, at most
+  512 bytes, with no whitespace in its path. The standalone token `auth`
+  starts the suffix, so use `./auth` for a certificate file of that name.
+  Invalid files and unsupported combinations fail before bind.
+- To rotate, replace the protected file and restart. On failure, stop the
+  listener, discard both synthetic credentials and restore the last reviewed
+  configuration and build together. Keep authentication-required services
+  stopped if that build lacks the required method.
+
 ## SOCKS5 listener
 
 Both SOCKS spellings use the same [RFC 1928 CONNECT](https://www.rfc-editor.org/rfc/rfc1928.html#section-6)
 subset. Under [method negotiation](https://www.rfc-editor.org/rfc/rfc1928.html#section-3),
-this trusted no-auth listener selects 00 whenever the complete offer
+a trusted no-auth listener selects 00 whenever the complete offer
 includes it, even alongside GSSAPI or username/password. Method IDs
 advertise capabilities. No credentials are exchanged. An offer without
-00 receives FF. Clients requiring authentication must omit 00. A future
-listener requiring authentication must never fall back to no-auth.
+00 receives FF. Clients requiring authentication must omit 00. With authentication
+enabled, the listener selects 02 when offered and otherwise returns FF.
 BIND and UDP return 07. Unsupported address types return 08. Policy denial
 returns 02. Success reports the actual local socket address and port of
 the connection to the origin or the configured proxy. A setup timeout closes the stream.
@@ -215,13 +258,13 @@ listener cannot recover a name already resolved by the client.
 ## HTTP
 
 Each HTTP client connection supports one
-HTTP/1.1 exchange with exactly one matching Host. A client
+HTTP/1.1 exchange with exactly one matching Host. On no-auth listeners a client
 `Proxy-Authorization` field causes a 400 response before dialing,
 including on CONNECT. Heads are limited to
 16 KiB and 64 fields, with printable ASCII and CRLF. HTTP authorities
 for Direct remain numeric, even on a mixed listener.
 
-- CONNECT requires an explicit port, no body framing, credentials or
+- CONNECT requires an explicit port, no body framing, origin credentials or
   upgrades. A successful Direct dial or confirmed upstream CONNECT opens a bidirectional tunnel.
 - GET and HEAD accept no body. POST requires one decimal Content-Length.
   Use an absolute HTTP URL such as `http://127.0.0.1:18080/test?x=1`.
@@ -258,6 +301,7 @@ cargo clippy --manifest-path proxy/Cargo.toml --all-targets --frozen -- -D warni
 cargo test --manifest-path proxy/Cargo.toml --frozen
 python3 -B proxy/loopback.py proxy/target/debug/wayvex
 python3 -B proxy/https_loopback.py proxy/target/debug/wayvex
+python3 -B proxy/auth_loopback.py proxy/target/debug/wayvex
 ```
 
 The two Python commands use owned loopback sockets. Use Linux, Python 3.11+,
@@ -269,8 +313,8 @@ It creates its own IPv4 and IPv6 loopback endpoints and exercises the built CLI,
 including deadline expiry in real time. Offline tests cover IPv6 syntax,
 every head split, size limits, policy and the shared CLI goldens.
 
-The HTTPS suite also needs curl with HTTPS proxy support, Python ssl
-with TLS 1.3 and the Python cryptography package. It generates temporary
-synthetic test CAs, chains and keys. No certificates or keys are checked
+The HTTPS and authentication suites also need curl with HTTPS proxy support,
+Python ssl with TLS 1.3 and the Python cryptography package. They generate temporary
+synthetic test CAs, chains, keys and credentials. No test secrets are checked
 in. See the [dependency and notice record](DEPENDENCIES.md) for the
 reviewed Linux build inputs and test versions.

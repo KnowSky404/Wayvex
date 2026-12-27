@@ -32,7 +32,7 @@ No external CMake executable or bindgen was needed here. The debug
 binary linked libc and libgcc_s dynamically. Recheck native requirements
 for each toolchain and platform. Avoid system-library overrides.
 
-The Linux build graph has 31 external packages. In addition to the six
+The Linux build graph has 32 external packages. In addition to the six
 above it includes the following inputs, with versions in the lockfile.
 
 - Tokio 1.55.0 supplies TCP, IO, signals, timers and the current-thread
@@ -40,6 +40,13 @@ above it includes the following inputs, with versions in the lockfile.
   mio, pin-project-lite, signal-hook-registry and socket2. Wayvex also
   uses libc flags to open files. httparse 1.10.1 parses HTTP syntax.
 - once_cell, subtle, untrusted and zeroize support the TLS graph.
+  Hop authentication directly pins [subtle 2.6.1](https://docs.rs/subtle/2.6.1/)
+  for fixed-size comparisons and [zeroize 1.9.2](https://docs.rs/zeroize/1.9.2/)
+  for loaded credentials and comparison buffers. Neither changes the
+  locked versions used for TLS. [base64ct 1.8.3](https://docs.rs/base64ct/1.8.3/)
+  supplies canonical padded Basic encoding with defaults off, no additional
+  dependencies, build script or native code. It and zeroize offer MIT
+  or Apache-2.0. Preserve their MIT notices.
 - Build helpers include cc, cmake, dunce, find-msvc-tools, jobserver,
   pkg-config and shlex. Macro inputs include proc-macro2, quote, syn,
   tokio-macros and unicode-ident. In addition to macro execution, review
@@ -55,7 +62,7 @@ cargo tree --manifest-path proxy/Cargo.toml --frozen --target all -i ring
 cargo build --manifest-path proxy/Cargo.toml --frozen -vv
 ```
 
-All 50 registry archive SHA-256 values matched the lockfile. Compared
+All 51 registry archive SHA-256 values matched the lockfile. Compared
 the locked versions to the non-withdrawn crate records in the
 [RustSec snapshot](https://github.com/RustSec/advisory-db/tree/a2b2d223778c83426a56eee2f20ae3eb3127c50e).
 Matching records were in patched or unaffected ranges, including the

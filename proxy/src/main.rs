@@ -1,3 +1,4 @@
+mod auth;
 mod config;
 mod http;
 #[path = "../../src/main.rs"]
@@ -6,7 +7,7 @@ mod relay;
 mod socks;
 mod tls;
 
-use config::{Config, Destination, Listener, Protocol, Route};
+use config::{Config, Destination, Listener, Route};
 use std::{env, io, path::Path, process::ExitCode, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
@@ -47,20 +48,30 @@ enum Exchange {
     Forward(http::Forward),
 }
 
-async fn accept(client: TcpStream, listener: &Listener) -> Option<(Stream, Protocol)> {
+#[derive(Clone, Copy)]
+enum Protocol<'a> {
+    Http(Option<&'a auth::Basic>),
+    Socks(Option<&'a auth::Password>),
+}
+
+async fn accept(client: TcpStream, listener: &Listener) -> Option<(Stream, Protocol<'_>)> {
     let protocol = match listener {
-        Listener::Https(acceptor) => {
-            return Some((tls::accept(acceptor, client).await?, Protocol::Http));
+        Listener::Https(acceptor, auth) => {
+            return Some((
+                tls::accept(acceptor, client).await?,
+                Protocol::Http(auth.as_ref()),
+            ));
         }
-        Listener::Fixed(protocol) => *protocol,
+        Listener::Http => Protocol::Http(None),
+        Listener::Socks(auth) => Protocol::Socks(auth.as_ref()),
         Listener::Mixed => {
             let mut first = [0];
             if client.peek(&mut first).await.ok()? != 1 {
                 return None;
             }
             match first[0] {
-                5 => Protocol::Socks,
-                b'A'..=b'Z' => Protocol::Http,
+                5 => Protocol::Socks(None),
+                b'A'..=b'Z' => Protocol::Http(None),
                 _ => return None,
             }
         }
@@ -71,31 +82,48 @@ async fn accept(client: TcpStream, listener: &Listener) -> Option<(Stream, Proto
 async fn establish(
     client: &mut Stream,
     config: &Config,
-    protocol: Protocol,
+    protocol: Protocol<'_>,
     until: Instant,
 ) -> Result<Established, Vec<u8>> {
     let (requested, exchange) = match protocol {
-        Protocol::Http => http::receive(client)
+        Protocol::Http(auth) => http::receive(client, auth)
             .await
             .map_err(|e| e.response().into_bytes())?,
-        Protocol::Socks => (socks::receive(client).await?, Exchange::Tunnel(Vec::new())),
+        Protocol::Socks(auth) => (
+            socks::receive(client, auth).await?,
+            Exchange::Tunnel(Vec::new()),
+        ),
     };
     let Some(&route) = config.routes.get(&requested).filter(|route| {
         // Direct HTTP retains its numeric-only authority contract.
         !matches!(
             (protocol, &requested, route),
-            (Protocol::Http, Destination::Name(..), Route::Direct(_))
+            (Protocol::Http(_), Destination::Name(..), Route::Direct(_))
         )
     }) else {
         return Err(match protocol {
-            Protocol::Http => http::Error::Forbidden.response().into_bytes(),
-            Protocol::Socks => socks::failure(2),
+            Protocol::Http(_) => http::Error::Forbidden.response().into_bytes(),
+            Protocol::Socks(_) => socks::failure(2),
         });
+    };
+    let gateway = || match protocol {
+        Protocol::Http(_) => http::Error::Gateway.response().into_bytes(),
+        Protocol::Socks(_) => socks::failure(1),
+    };
+    let https = match route {
+        Route::Https(_, index) => Some(config.profiles.https.get(index).ok_or_else(gateway)?),
+        _ => None,
+    };
+    let basic = https.and_then(|(_, auth)| auth.as_ref());
+    let password = |index: Option<usize>| {
+        index
+            .map(|i| config.profiles.passwords.get(i).ok_or_else(gateway))
+            .transpose()
     };
     let forward_head = match &exchange {
         Exchange::Forward(request) => Some(
             request
-                .head(&requested, route)
+                .head(&requested, route, basic)
                 .map_err(|e| e.response().into_bytes())?,
         ),
         Exchange::Tunnel(_) => None,
@@ -106,28 +134,18 @@ async fn establish(
     let socket = TcpStream::connect(route.endpoint())
         .await
         .map_err(|err| match protocol {
-            Protocol::Http => http::Error::Gateway.response().into_bytes(),
-            Protocol::Socks => socks::failure(match err.kind() {
+            Protocol::Http(_) => http::Error::Gateway.response().into_bytes(),
+            Protocol::Socks(_) => socks::failure(match err.kind() {
                 io::ErrorKind::ConnectionRefused => 5,
                 io::ErrorKind::NetworkUnreachable => 3,
                 io::ErrorKind::HostUnreachable => 4,
                 _ => 1,
             }),
         })?;
-    let gateway = || match protocol {
-        Protocol::Http => http::Error::Gateway.response().into_bytes(),
-        Protocol::Socks => socks::failure(1),
-    };
     let bound = socket.local_addr().map_err(|_| gateway())?;
-    let mut peer: Stream = match route {
-        Route::Https(_, index) => config
-            .tls_upstreams
-            .get(index)
-            .ok_or_else(gateway)?
-            .connect(socket)
-            .await
-            .map_err(|_| gateway())?,
-        _ => Box::new(socket),
+    let mut peer: Stream = match https {
+        Some((tls, _)) => tls.connect(socket).await.map_err(|_| gateway())?,
+        None => Box::new(socket),
     };
     // Certificate verification can finish in the same poll as the deadline.
     // Check again before disclosing a target to the upstream.
@@ -136,18 +154,18 @@ async fn establish(
     }
     let mut peer_early = Vec::new();
     match route {
-        Route::Socks5 { target, .. } => {
-            socks::connect(&mut peer, &Destination::Address(target))
+        Route::Socks5 { target, auth, .. } => {
+            socks::connect(&mut peer, &Destination::Address(target), password(auth)?)
                 .await
                 .map_err(|_| gateway())?;
         }
-        Route::Socks5h(_) => {
-            socks::connect(&mut peer, &requested)
+        Route::Socks5h(_, auth) => {
+            socks::connect(&mut peer, &requested, password(auth)?)
                 .await
                 .map_err(|_| gateway())?;
         }
         Route::Http(_) | Route::Https(..) if forward_head.is_none() => {
-            peer_early = http::connect(&mut peer, &requested)
+            peer_early = http::connect(&mut peer, &requested, basic)
                 .await
                 .map_err(|_| gateway())?;
         }
@@ -188,7 +206,7 @@ async fn session(
         result = establish(&mut client, &config, protocol, until) => result,
     };
     if Instant::now() >= until {
-        if protocol == Protocol::Http {
+        if matches!(protocol, Protocol::Http(_)) {
             // Best effort only. Never extend the setup deadline for a slow reader.
             tokio::select! {
                 biased;
@@ -212,8 +230,8 @@ async fn session(
             exchange: Exchange::Tunnel(_),
             ..
         }) => match protocol {
-            Protocol::Http => http::OK,
-            Protocol::Socks => {
+            Protocol::Http(_) => http::OK,
+            Protocol::Socks(_) => {
                 socks_reply = socks::connected(*bound);
                 &socks_reply
             }
@@ -291,8 +309,8 @@ async fn serve(config: Config) -> io::Result<()> {
                 if result.is_err() { failed = true; break; }
             }
             accepted = listener.accept() => {
-                let Ok((client, _)) = accepted else { failed = true; break; };
-                if sessions.len() < MAX_SESSIONS {
+                let Ok((client, remote)) = accepted else { failed = true; break; };
+                if remote.ip().is_loopback() && sessions.len() < MAX_SESSIONS {
                     sessions.spawn(session(client, config.clone(), pending.clone(), Instant::now() + SETUP));
                 }
             }

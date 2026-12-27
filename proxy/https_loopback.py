@@ -53,7 +53,7 @@ def issue(root, label, cn, issuer=None, *, ca=False, san=True, usage=x509.OID_SE
     return cert, key
 
 
-class Https(OutletFixture):
+class TlsFixture(OutletFixture):
     def setUp(self):
         super().setUp()
         ca = issue(self.root, "ca", "Test root", ca=True)
@@ -101,6 +101,7 @@ class Https(OutletFixture):
         sock.settimeout(8)
         return self.enterContext(context.wrap_socket(sock, server_side=True, suppress_ragged_eofs=False))
 
+class Https(TlsFixture):
     def test_both_hops_forward(self):
         self.launch(self.config())
         for _ in range(2):

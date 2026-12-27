@@ -18,6 +18,9 @@ unsafe_code = "forbid"
 [dependencies]
 wayvex = { path = ".." }
 httparse = "=1.10.1"
+base64ct = { version = "=1.8.3", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+zeroize = "=1.9.2"
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
 tokio-rustls = { version = "=0.26.6", default-features = false }
 tokio = { version = "=1.55.0", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
