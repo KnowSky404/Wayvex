@@ -27,18 +27,18 @@ pub enum Destination {
 }
 
 impl Destination {
+    // The caller validates the port according to context. A SOCKS reply
+    // may carry a zero bound port, but a destination never may.
     pub fn name(host: &str, port: u16) -> Option<Self> {
         Target::parse("host", host).ok()?;
         let host = host.to_ascii_lowercase();
         // Refuse numeric addresses in domain form, including shortened and hex forms.
-        if port == 0
-            || host.split('.').all(|part| {
-                part.bytes().all(|b| b.is_ascii_digit())
-                    || part.strip_prefix("0x").is_some_and(|hex| {
-                        !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
-            })
-        {
+        if host.split('.').all(|part| {
+            part.bytes().all(|b| b.is_ascii_digit())
+                || part.strip_prefix("0x").is_some_and(|hex| {
+                    !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        }) {
             return None;
         }
         Some(Self::Name(host, port))
@@ -80,12 +80,18 @@ impl Destination {
 pub enum Route {
     Direct(SocketAddr),
     Http(SocketAddr),
+    Socks5 {
+        proxy: SocketAddr,
+        target: SocketAddr,
+    },
+    Socks5h(SocketAddr),
 }
 
 impl Route {
     pub fn endpoint(self) -> SocketAddr {
         match self {
-            Self::Direct(addr) | Self::Http(addr) => addr,
+            Self::Direct(addr) | Self::Http(addr) | Self::Socks5h(addr) => addr,
+            Self::Socks5 { proxy, .. } => proxy,
         }
     }
 }
@@ -139,7 +145,7 @@ fn local(value: &str) -> Option<SocketAddr> {
 }
 
 // Numeric entries have a local endpoint. A name is either pinned or remote.
-fn parse_allow(entry: &str, listener: Listener) -> Option<(Destination, Option<SocketAddr>)> {
+fn parse_allow(entry: &str) -> Option<(Destination, Option<SocketAddr>)> {
     let Some((name, pin)) = entry.split_once(' ') else {
         let target = Destination::authority(entry)?;
         let endpoint = match &target {
@@ -149,9 +155,6 @@ fn parse_allow(entry: &str, listener: Listener) -> Option<(Destination, Option<S
         };
         return Some((target, endpoint));
     };
-    if listener == Listener::Fixed(Protocol::Http) {
-        return None;
-    }
     let (host, digits) = name.rsplit_once(':')?;
     let port = port(digits)?;
     let ip: IpAddr = pin.parse().ok()?;
@@ -164,8 +167,42 @@ fn parse_allow(entry: &str, listener: Listener) -> Option<(Destination, Option<S
     ))
 }
 
-fn parse_outlet(line: &str) -> Option<(&str, Route)> {
-    let (id, address) = line.strip_prefix("outlet ")?.split_once(" http ")?;
+enum Kind {
+    Http,
+    Socks5,
+    Socks5h,
+}
+
+struct Outlet {
+    kind: Kind,
+    proxy: SocketAddr,
+}
+
+impl Outlet {
+    // Resolve the wire destination once. Never convert a local pin into
+    // a delegated name or let an unpinned name enter a local resolver.
+    fn route(&self, requested: &Destination, endpoint: Option<SocketAddr>) -> Option<Route> {
+        match self.kind {
+            Kind::Socks5 => Some(Route::Socks5 {
+                proxy: self.proxy,
+                target: endpoint?,
+            }),
+            _ if matches!(requested, Destination::Name(..)) && endpoint.is_some() => None,
+            Kind::Http => Some(Route::Http(self.proxy)),
+            Kind::Socks5h => Some(Route::Socks5h(self.proxy)),
+        }
+    }
+}
+
+fn parse_outlet(line: &str) -> Option<(&str, Outlet)> {
+    let (id, rest) = line.strip_prefix("outlet ")?.split_once(' ')?;
+    let (kind, address) = rest.split_once(' ')?;
+    let kind = match kind {
+        "http" => Kind::Http,
+        "socks5" => Kind::Socks5,
+        "socks5h" => Kind::Socks5h,
+        _ => return None,
+    };
     if !(1..=64).contains(&id.len())
         || id == "-"
         || !id
@@ -174,7 +211,13 @@ fn parse_outlet(line: &str) -> Option<(&str, Route)> {
     {
         return None;
     }
-    Some((id, Route::Http(local(address)?)))
+    Some((
+        id,
+        Outlet {
+            kind,
+            proxy: local(address)?,
+        },
+    ))
 }
 
 impl Config {
@@ -204,7 +247,7 @@ impl Config {
                 if !outlets.is_empty() {
                     return None;
                 }
-                let (requested, endpoint) = parse_allow(entry, listener)?;
+                let (requested, endpoint) = parse_allow(entry)?;
                 if endpoint == Some(listen)
                     || grants.insert(requested, endpoint).is_some()
                     || grants.len() > 128
@@ -213,8 +256,8 @@ impl Config {
                 }
             } else {
                 let (id, outlet) = parse_outlet(line)?;
-                if outlet.endpoint() == listen
-                    || grants.values().any(|a| *a == Some(outlet.endpoint()))
+                if outlet.proxy == listen
+                    || grants.values().any(|a| *a == Some(outlet.proxy))
                     || outlets.insert(id, outlet).is_some()
                 {
                     return None;
@@ -236,27 +279,29 @@ impl Config {
             let snapshot = doc.snapshot().ok()?;
             for (requested, endpoint) in grants {
                 let decision = snapshot.explain(&requested.policy_target()?);
-                let route = match decision.action() {
-                    Action::Direct => {
-                        let Some(addr) = endpoint else { continue };
-                        if matches!(requested, Destination::Name(..)) {
-                            let ip = Target::parse("ip", &addr.ip().to_string()).ok()?;
-                            if !matches!(snapshot.explain(&ip).action(), Action::Direct) {
-                                continue;
-                            }
-                        }
-                        Route::Direct(addr)
+                if matches!(requested, Destination::Name(..)) {
+                    // A v1 policy can require local IP enforcement. Both the name
+                    // and its explicit pin must authorize the same next hop.
+                    let Some(addr) = endpoint else { continue };
+                    let ip = Target::parse("ip", &addr.ip().to_string()).ok()?;
+                    let pinned = snapshot.explain(&ip);
+                    match (decision.action(), pinned.action()) {
+                        (Action::Direct, Action::Direct) => (),
+                        (Action::Route, Action::Route)
+                            if decision.candidate() == pinned.candidate() => {}
+                        _ => continue,
                     }
+                }
+                let route = match decision.action() {
+                    Action::Direct => Route::Direct(endpoint?),
                     Action::Route => {
-                        let Some(&outlet) = outlets.get(decision.candidate()) else {
+                        let Some(route) = outlets
+                            .get(decision.candidate())
+                            .and_then(|o| o.route(&requested, endpoint))
+                        else {
                             continue;
                         };
-                        // A v1 policy can require local IP checks. Never export a
-                        // name when those checks cannot be applied here.
-                        if matches!(requested, Destination::Name(..)) {
-                            continue;
-                        }
-                        outlet
+                        route
                     }
                     Action::Reject | Action::Unavailable => continue,
                 };
@@ -264,15 +309,18 @@ impl Config {
             }
         } else if selection == "default direct" {
             for (requested, endpoint) in grants {
+                if listener == Listener::Fixed(Protocol::Http)
+                    && matches!(requested, Destination::Name(..))
+                {
+                    return None;
+                }
                 routes.insert(requested, Route::Direct(endpoint?));
             }
         } else {
-            let outlet = *outlets.get(selection.strip_prefix("default via ")?)?;
+            let outlet = outlets.get(selection.strip_prefix("default via ")?)?;
             for (requested, endpoint) in grants {
-                if matches!(requested, Destination::Name(..)) && endpoint.is_some() {
-                    return None;
-                }
-                routes.insert(requested, outlet);
+                let route = outlet.route(&requested, endpoint)?;
+                routes.insert(requested, route);
             }
         }
         Some(Self {
@@ -404,6 +452,37 @@ mod tests {
         assert_eq!(
             cfg.routes[&Destination::authority("[::1]:2").unwrap()],
             Route::Http("[::1]:3".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn socks_grants_enforce_resolution_mode_and_pinned_policy() {
+        let config =
+            "proxy 1\nlisten http [::1]:1\nallow origin.test:2 ::1\noutlet a socks5 [::1]:3\n";
+        let fixed = format!("{config}default via a");
+        for bad in [
+            fixed.replace(":2 ::1", ":2"),
+            fixed.replace("socks5", "socks5h"),
+            fixed.replace("socks5", "socks5 user"),
+            fixed.replace("socks5", "mixed"),
+            fixed.replace("[::1]:3", "192.0.2.1:3"),
+            fixed.replace("[::1]:3", "[::1]:2"),
+        ] {
+            assert!(Config::parse(&bad, |_| None).is_none());
+        }
+        for action in ["reject", "direct", "route 100 up"] {
+            let cfg = Config::parse(&format!("{config}policy p"), |_| Some(format!(
+                "wayvex 1 100 10\ncandidate a route 100 up\ncandidate b {action}\ngroup via a\ngroup other b\nrule pin ip ::1 other\ndefault via"
+            ))).unwrap();
+            assert!(cfg.routes.is_empty());
+        }
+        let cfg = Config::parse(&fixed, |_| None).unwrap();
+        assert_eq!(
+            cfg.routes[&Destination::authority("origin.test:2").unwrap()],
+            Route::Socks5 {
+                proxy: "[::1]:3".parse().unwrap(),
+                target: "[::1]:2".parse().unwrap()
+            }
         );
     }
 }
