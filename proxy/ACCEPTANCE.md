@@ -1,0 +1,118 @@
+# BAP4 · isolated TCP proxy acceptance
+
+This is the executable acceptance plan for the [first Alpha contract,
+revision 1.0](../docs/specs/alpha-runtime.md#ordered-acceptance). It covers
+the CLI in this workspace on Linux x86-64 GNU. Use only an isolated,
+trusted machine with IPv4 and IPv6 loopback. No real accounts, DNS
+servers, system proxy settings or public targets are needed.
+
+## Reproduce
+
+Use the [pinned toolchain and native inputs](DEPENDENCIES.md), the
+locked proxy cache, Python 3.11+ with cryptography and TLS 1.3, curl
+with HTTPS proxy and SOCKS support, GNU nm and a Linux environment
+supporting procfs, pidfds and strace of owned children. The checked
+environment uses strace 6.13 with `--kill-on-exit`. Run from the root.
+Fail the check if any prerequisite is unavailable.
+
+1. Run the [offline root checks](../README.md#build-and-verify) with a
+   separate empty Cargo home. Restore the proxy cache for these steps.
+2. Follow the [proxy build](README.md#build-and-run) and
+   [verification](README.md#verification) instructions, including all
+   three Python suites. Keep the proxy target directory separate.
+3. Run the following two additional checks. The task-count test opens
+   sockets, so the ordinary frozen test command skips it. Check that
+   exactly one test runs in the first command. Allow several minutes for
+   the real-time matrix and deadline checks.
+
+```sh
+cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored --exact lifecycle::session_tasks_are_joined
+python3 -B proxy/matrix.py proxy/target/debug/wayvex -f
+```
+
+Record the actual base, head, merge preview, tree, tool versions and
+results in the review handoff. A passing run describes that exact build.
+Independent review, candidate reproducibility and release approval are
+separate gates.
+
+## Matrix counts
+
+The table gives successful exchanges **per address family**, including
+independent authentication variants. The five listener modes and six
+outlet modes expand to six rows and eight columns. The mixed listener
+peeks once. A mixed outlet has a single configured member for the run.
+
+| Listener / outlet | Direct | HTTP | HTTPS | SOCKS5 | SOCKS5h | Mixed HTTP | Mixed SOCKS5 | Mixed SOCKS5h | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| HTTP | 2 | 4 | 8 | 8 | 8 | 4 | 8 | 8 | 50 |
+| HTTPS | 4 | 8 | 16 | 16 | 16 | 8 | 16 | 16 | 100 |
+| SOCKS5 | 4 | 4 | 8 | 8 | 8 | 4 | 8 | 8 | 52 |
+| SOCKS5h | 4 | 4 | 8 | 8 | 8 | 4 | 8 | 8 | 52 |
+| Mixed HTTP | 2 | 4 | 8 | 8 | 8 | 4 | 8 | 8 | 50 |
+| Mixed SOCKS | 2 | 2 | 4 | 4 | 4 | 2 | 4 | 4 | 26 |
+
+Each family exercises 48 paths, 117 configurations, 330 successful
+exchanges and 117 rejected requests. Both families together require
+660 successful exchanges and 234 denials. The following rules determine
+the counts.
+
+- Include no-auth on every path. Add Basic on HTTPS and RFC 1929 on
+  dedicated SOCKS listeners and explicitly selected SOCKS outlets.
+  Cross all supported profiles independently, using different temporary
+  synthetic values on the two hops. Mixed listeners always use no-auth.
+- HTTP branches run a fixed-length binary POST and a CONNECT with opaque
+  early bytes. SOCKS branches run CONNECT. SOCKS5h is an inbound alias
+  with the same wire protocol. Clients can send an IP or a domain to either.
+- Exercise numeric literals and an approved `.test` name. Direct for
+  HTTP branches permits only numeric addresses, so reject the name there.
+  For other paths reject a separate unknown name. Validate local pins
+  for SOCKS ingress to Direct and for all SOCKS5 outlets. Check that
+  delegated HTTP, HTTPS and SOCKS5h requests preserve the name and port.
+  IP literals remain IPs.
+
+## Evidence boundaries
+
+- **Wire and delivery.** [matrix.py](matrix.py) drives the real CLI from
+  independent Python sockets and OpenSSL. For Direct it accepts the
+  connection on the owned origin. For an outlet it validates the exact
+  next-hop handshake, opens a separate connection to the fixed owned origin
+  and exchanges the actual payload in both directions. No address received
+  from a peer controls a fixture dial. Check exact headers, hop credentials,
+  bound addresses, binary bytes and EOF. Withhold the final handshake
+  octet and check for premature status or payload. Reject extra bytes.
+- **Attempts and DNS.** Trace only socket metadata for the test child.
+  Every configuration checks the denial before any connect and exactly
+  one expected TCP dial per success. Match family, address, port and
+  accepted-client count. Check all listeners for leftover connections.
+  Count two additional live socket descriptors and return to the
+  pre-request baseline after each success. An extra resolver socket, probe,
+  retry or alternate dial fails the test. The dynamic Linux build check
+  also rejects imports of common libc resolver functions. These checks
+  cover socket activity and imports. They do not instrument libc internals.
+- **Framing and flow control.** Rust tests split representative CONNECT,
+  POST, response and chunk fixtures at every byte boundary. A blocked
+  one-byte sink verifies the 16 KiB read-ahead limit. The plaintext and
+  TLS suites include simultaneous 8 MiB transfers in both directions,
+  delayed readers, half-closes, fragmented setup, coalesced bytes and
+  truncation. Test TLS truncation with a TCP reset on the opposite
+  plaintext hop in both directions.
+- **Lifecycle.** The opt-in Tokio test measures live tasks in the same
+  listener loop as the CLI. Check 32 sessions including pending setup,
+  refusal of the 33rd, cancellation, drain of one active relay, zero
+  tasks after forced shutdown and immediate rebind. CLI tests cover
+  the five-second shared setup and two-second shutdown deadlines.
+  The matrix checks 30-second idle expiry after a successful reverse
+  write and continued traffic and admission beyond 60 seconds.
+- **Negative paths.** The matrix rejects invalid policy before bind and
+  counts zero dials for a bad credential and a policy rejection.
+  [loopback.py](loopback.py), [https_loopback.py](https_loopback.py)
+  and [auth_loopback.py](auth_loopback.py) retain the curl client checks,
+  malformed and denied inputs, unsupported methods, challenge isolation,
+  no fallback, CA, SAN, expiry, key, pin, ALPN and truncation failures.
+  Upstream certificate failures require one TCP connection for TLS and
+  zero proxy application bytes.
+
+On failure stop the test processes, discard the temporary credentials,
+keep the candidate blocked and reproduce the failing case on the same
+revision. Restore the last reviewed binary and matching configuration
+together. Never remove a required authentication method to roll back.

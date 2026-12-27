@@ -92,6 +92,33 @@ mod tests {
     use super::*;
 
     #[tokio::test(flavor = "current_thread")]
+    async fn stalled_sink_limits_read_ahead_to_one_payload_buffer() {
+        let limit = 16 * 1024;
+        let (mut input, source) = tokio::io::duplex(2 * limit);
+        let (sink, mut output) = tokio::io::duplex(1);
+        let bytes = vec![0x55; 2 * limit];
+        input.write_all(&bytes).await.unwrap();
+        let idle = Idle::new();
+        let copy = pump(source, sink, Vec::new(), &idle);
+        tokio::pin!(copy);
+        // The sink accepts just one byte. Poll until blocked, then measure
+        // how much room the pump freed in the full input pipe.
+        tokio::select! {
+            biased;
+            _ = &mut copy => panic!("pump returned before EOF"),
+            _ = std::future::ready(()) => (),
+        }
+        let extra = vec![0xaa; 2 * limit];
+        assert_eq!(input.write(&extra).await.unwrap(), limit);
+        input.shutdown().await.unwrap();
+        let mut received = Vec::new();
+        let (sent, read) = tokio::join!(copy, output.read_to_end(&mut received));
+        sent.unwrap();
+        assert_eq!(read.unwrap(), 3 * limit);
+        assert_eq!(received, [bytes.as_slice(), &extra[..limit]].concat());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn expired_before_ready_write() {
         let idle = Idle(Mutex::new(Instant::now()));
         let mut sink = Vec::new();

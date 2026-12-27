@@ -16,7 +16,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from loopback import BINARY, OK, OutletFixture, listen, receive
+from loopback import BINARY, OK, OutletFixture, authority, listen, receive
 
 
 def issue(root, label, cn, issuer=None, *, ca=False, san=True, usage=x509.OID_SERVER_AUTH,
@@ -65,15 +65,14 @@ class TlsFixture(OutletFixture):
 
     def config(self, listener="https", trust="proxy.test pin=proxy ca"):
         conf = self.root / "tls.conf"
-        bind = "%s:%d" % self.listen
+        bind = authority(self.listen)
         if listener == "https":
             bind += " listener.key listener issuer"
         rows = ["proxy 1", f"listen {listener} {bind}", f"allow {self.addr}"]
         if trust is None:
             rows.append("default direct")
         else:
-            host, port = self.proxy.getsockname()[:2]
-            endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            endpoint = authority(self.proxy.getsockname())
             rows.extend([f"outlet up https {endpoint} {trust}", "default via up"])
         conf.write_text("\n".join(rows))
         return conf
