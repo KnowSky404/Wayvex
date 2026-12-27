@@ -1,6 +1,6 @@
 # Outbound fixture contract and provider screening
 
-Draft for independent review against [the alpha design](alpha-runtime.md)
+Draft for independent review against [the alpha design](deferred-reality.md)
 at Wayvex `60b43c57607eb1e83360f804282f5e87d70a6c3610fea86f09492f34e33073a3`.
 The [A01 input and outcome contract](fixture-input.md) records the fixture
 decisions. A01 implementation tests and A02 remain open. This proposal

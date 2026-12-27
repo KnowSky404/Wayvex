@@ -1,7 +1,7 @@
 # A01 · Isolated fixture input and outcomes
 
 This is a design contract for the first owned test fixture under the
-[alpha scope](alpha-runtime.md). It refines [A01.1–6](outbound-fixture.md)
+[alpha scope](deferred-reality.md). It refines [A01.1–6](outbound-fixture.md)
 at `a680a699a1c2cd47849f113276c1bfe67d1a352baaa78d54b186bf2efb06415c`.
 Only the offline subset below can proceed under the separate
 [repository exception](../../AGENTS.md). All invocation, isolation,

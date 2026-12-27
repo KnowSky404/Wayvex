@@ -24,11 +24,13 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   This scope grants no dependencies, network access, protocol integration
   or release authority. All Alpha gates remain in force.
 - Keep Wayvex independent of Ordo. Existing commands, their fixtures and
-  default checks remain offline and synthetic. The only protocol exception is
-  the TCP outbound profile in [the alpha spec](docs/specs/alpha-runtime.md).
-  Begin that implementation only after the contract and A02 are documented
-  and independently approved. Its interop tests are opt-in, isolated to
-  owned loopback peers, using synthetic inputs and ephemeral test data only.
+  default checks remain offline and synthetic. The [first Alpha](docs/specs/alpha-runtime.md)
+  supersedes the [deferred REALITY proposal](docs/specs/deferred-reality.md).
+  After independent contract approval, limit implementation to the approved
+  basic TCP proxy batches, reviewed dependencies and opt-in tests on owned
+  loopback endpoints. Preserve strict TLS verification and the offline library.
+  No TUN, interception, real accounts, external targets or peer engines.
+  Keep the following earlier exceptions confined to their test modules.
   An independently approved [offline codec contract](docs/specs/offline-vless-codec.md)
   may separately permit only dependency-free in-memory VLESS framing over
   synthetic fixtures. That exception does not permit authentication, REALITY,

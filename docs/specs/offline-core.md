@@ -17,7 +17,7 @@ and request codec. Register both under `#[cfg(test)]` in `src/lib.rs`
 alongside the private policy modules. Only the registration site changes
 for the [fixture prototype](fixture-input.md#offline-prototype). F1–F3
 remain binding, including byte parity for the unsupported `fixture`
-command. [Alpha A01–A04](alpha-runtime.md#ordered-acceptance)
+command. [Deferred A01–A04](deferred-reality.md#ordered-acceptance)
 stay open. No provider, workflow, version or release change.
 
 | ID | Owner and writes | Contract and observable check |
