@@ -5,6 +5,9 @@ of Ordo. It evaluates local policy snapshots and synthetic health data offline.
 Decisions are descriptive only. Wayvex never resolves names, contacts an
 endpoint or changes system routes.
 
+The [first Alpha proposal](docs/specs/alpha-runtime.md) adds an opt-in TCP
+proxy. The current executable remains offline.
+
 ## Build and verify
 
 Use a native linker and [rustup](https://rustup.rs/). From the repository

@@ -169,7 +169,7 @@ Reopen the decision when a candidate supplies all of the following.
 3. **A02.3** Review exact archives, checksums, features, native and
    transitive inputs, licenses and notices, supported targets, advisory
    response, secret lifetime and memory limits as required by the
-   [alpha architecture](alpha-runtime.md). Obtain independent approval
+   [alpha architecture](deferred-reality.md). Obtain independent approval
    and a narrow scope amendment before implementation.
 
 Keep the [owned fixture](fixture-input.md) and A03/A04 evidence separate.

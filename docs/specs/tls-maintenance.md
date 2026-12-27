@@ -5,7 +5,7 @@ below. Waiting has no delivery date. A fork limited to one client construction
 interface would give Wayvex control of scheduling but leave it responsible
 for security fixes and compatibility across upgrades. Neither route
 qualifies today. This 2026-12-22 assessment authorizes no fork, provider,
-runtime or release. [A01–A04](alpha-runtime.md) remain open.
+runtime or release. [A01–A04](deferred-reality.md) remain open.
 
 ## Decision matrix
 

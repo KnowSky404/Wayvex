@@ -5,7 +5,7 @@ Revision 1.0 · Draft for review · C2/R3 · Base
 
 **GO for design review only. HOLD S1–S4 and Alpha.** This document
 proposes a boundary. It selects no provider and authorizes no code,
-dependency, fork, execution or release. The [Alpha contract](alpha-runtime.md)
+dependency, fork, execution or release. The [Alpha contract](deferred-reality.md)
 still requires Wayvex's own TCP-only, empty-flow VLESS over REALITY
 interoperability. Existing offline behavior and private test exceptions
 stay unchanged. Earlier [maintenance estimates](tls-maintenance.md) for
