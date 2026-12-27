@@ -1,4 +1,4 @@
-# Wayvex 0.2.0-alpha.1 · unsigned test candidate
+# Wayvex 0.2.0-alpha.2 · unsigned test candidate
 
 Use only on an isolated, trusted Linux x86-64 GNU host. The checked build
 uses Debian 13, glibc 2.41, libgcc_s and the system dynamic loader.
@@ -60,10 +60,18 @@ curl -q --noproxy '' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/che
   SOCKS5 or SOCKS5h outlet. Mixed outlets explicitly fix one plaintext
   member. No probes, failover, ambient DNS or system routing changes.
 - HTTP/1.1 supports one GET, HEAD or fixed-length POST, or an opaque
-  CONNECT tunnel. HTTP to Direct requires numeric destinations. Local
-  names need explicit pins. Only approved synthetic names may be delegated
-  to an owned fixture with its own local mapping. No general Internet
-  forwarding, interception, TUN, UDP, BIND, VLESS or REALITY.
+  CONNECT tunnel. HTTP to Direct requires numeric destinations unless
+  an exact DNS grant applies. Static pins and explicitly delegated names
+  use no local DNS. Delegate only to an owned, non-forwarding fixture.
+- Local DNS is off by default. For an exact `.test` name and port, Direct
+  or SOCKS5 (including mixed fixed to SOCKS5) can use a single owned,
+  non-forwarding numeric loopback resolver. Configure one A or AAAA
+  grant with 1–8 approved loopback addresses. Every answer must be
+  allowed. See PROXY.md for the configuration and policy rules.
+  DNS is unauthenticated. A valid truncated UDP reply allows one TCP
+  query to the same peer. Positive caching lasts at most 60 seconds.
+  No general Internet forwarding, interception, TUN, UDP proxying, BIND,
+  VLESS or REALITY.
 - HTTPS secures the proxy hop with TLS 1.3. Configure certificate, key,
   explicit roots and peer name or IP as appropriate. No destination TLS
   termination. Use Basic only on HTTPS. SOCKS passwords cross the trusted
@@ -77,9 +85,10 @@ curl -q --noproxy '' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/che
 
 ## Recovery and source
 
-Stop both test processes with Ctrl-C, remove any explicit client proxy
-setting and discard temporary credentials. Restore the previous reviewed
-binary with its matching configuration. Use `./offline/wayvex` for
+Stop both test processes with Ctrl-C to clear the proxy cache. Stop any
+separate DNS fixture, remove explicit client proxy settings and discard
+temporary credentials. Restore the reviewed Alpha.1 binary and its matching
+configuration without resolver or DNS grant lines. Use `./offline/wayvex` for
 offline-only work. Keep a listener stopped when required authentication
 is unavailable. No service installation or host configuration is needed.
 
