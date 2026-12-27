@@ -1,7 +1,6 @@
 use std::{future::poll_fn, io, pin::Pin, sync::Mutex, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
     time::{Instant, sleep_until},
 };
 
@@ -45,7 +44,7 @@ impl Idle {
             pending = &pending[written..];
             *self.0.lock().unwrap() = Instant::now() + IDLE;
         }
-        Ok(())
+        sink.flush().await
     }
 }
 
@@ -67,16 +66,25 @@ async fn pump(
 }
 
 pub async fn tunnel(
-    mut client: TcpStream,
-    mut peer: TcpStream,
+    mut client: crate::Stream,
+    mut peer: crate::Stream,
     early: Vec<u8>,
     peer_early: Vec<u8>,
     idle: &Idle,
 ) -> io::Result<()> {
-    let (cr, cw) = client.split();
-    let (pr, pw) = peer.split();
-    tokio::try_join!(pump(cr, pw, early, idle), pump(pr, cw, peer_early, idle))?;
-    Ok(())
+    let result = {
+        let (cr, cw) = tokio::io::split(&mut client);
+        let (pr, pw) = tokio::io::split(&mut peer);
+        tokio::try_join!(pump(cr, pw, early, idle), pump(pr, cw, peer_early, idle))
+    };
+    // On TLS truncation the opposite hop must not receive a clean EOF.
+    // Dropping TLS omits close_notify. Abort a plaintext tunnel with RST.
+    if result.is_err()
+        && let Some(tcp) = client.plain().xor(peer.plain())
+    {
+        let _ = tcp.set_zero_linger();
+    }
+    result.map(|_| ())
 }
 
 #[cfg(test)]

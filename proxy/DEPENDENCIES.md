@@ -1,0 +1,91 @@
+# Opt-in proxy dependency and notice record
+
+Reviewed 2026-12-27 for Linux x86-64 GNU, Rust and Cargo 1.100.1.
+[Cargo.toml](Cargo.toml) pins the direct crates. [Cargo.lock](Cargo.lock)
+pins the complete graph, including platform and optional dependencies.
+The root workspace still builds with an empty registry cache.
+
+## TLS choices
+
+| Component | Locked version | Role and selected features |
+| --- | --- | --- |
+| [rustls](https://docs.rs/rustls/0.23.49/rustls/) | 0.23.49 | Stable 0.23 API, defaults off, std and aws_lc_rs. Explicit provider and TLS 1.3 builders |
+| [tokio-rustls](https://docs.rs/tokio-rustls/0.26.6/tokio_rustls/) | 0.26.6 | Async TLS streams with defaults off. Flush after writes and use shutdown for close notification |
+| [rustls-webpki](https://docs.rs/rustls-webpki/0.103.17/webpki/) | 0.103.17 | Standard rustls verifier with AWS-LC, std and alloc. Explicit roots and DNS/IP identities |
+| [rustls-pki-types](https://docs.rs/rustls-pki-types/1.16.0/rustls_pki_types/) | 1.16.0 | Owned DER and reference identities |
+| [aws-lc-rs](https://docs.rs/aws-lc-rs/1.20.0/aws_lc_rs/) | 1.20.0 | Rustls's default cryptographic provider, explicitly chosen. aws-lc-sys and prebuilt-nasm |
+| [aws-lc-sys](https://docs.rs/aws-lc-sys/0.48.0/aws_lc_sys/) | 0.48.0 | Bundled AWS-LC native crypto with pre-generated bindings. prebuilt-nasm is for Windows |
+
+No TLS 1.2, early-data, compression, logging, native roots or alternate
+provider features were selected. No FIPS claim. The provider and verifier
+come from the unmodified locked packages. No custom verifier or
+cryptographic implementation is used. The optional ring 0.17.14 entry
+is present in the lockfile and absent from the resolved feature graph.
+
+## Build inputs and maintenance
+
+The checked build used GCC 14.2, GNU ar 2.44 and the platform linker.
+The [AWS-LC build](https://aws.github.io/aws-lc-rs/) used the packaged
+C and assembly sources, universal_crypto.rs bindings and a static
+libaws_lc_0_48_0_crypto.a. The cmake Rust helper is a build dependency.
+No external CMake executable or bindgen was needed here. The debug
+binary linked libc and libgcc_s dynamically. Recheck native requirements
+for each toolchain and platform. Avoid system-library overrides.
+
+The Linux build graph has 31 external packages. In addition to the six
+above it includes the following inputs, with versions in the lockfile.
+
+- Tokio 1.55.0 supplies TCP, IO, signals, timers and the current-thread
+  executor. Its supporting crates include bytes, errno, libc 0.2.192,
+  mio, pin-project-lite, signal-hook-registry and socket2. Wayvex also
+  uses libc flags to open files. httparse 1.10.1 parses HTTP syntax.
+- once_cell, subtle, untrusted and zeroize support the TLS graph.
+- Build helpers include cc, cmake, dunce, find-msvc-tools, jobserver,
+  pkg-config and shlex. Macro inputs include proc-macro2, quote, syn,
+  tokio-macros and unicode-ident. In addition to macro execution, review
+  build scripts in aws-lc-rs, aws-lc-sys, rustls, httparse, libc,
+  proc-macro2 and quote before changing versions.
+
+After a locked fetch, inspect the resolved features and native inputs
+from the repository root.
+
+```sh
+cargo tree --manifest-path proxy/Cargo.toml --frozen -e features
+cargo tree --manifest-path proxy/Cargo.toml --frozen --target all -i ring
+cargo build --manifest-path proxy/Cargo.toml --frozen -vv
+```
+
+All 50 registry archive SHA-256 values matched the lockfile. Compared
+the locked versions to the non-withdrawn crate records in the
+[RustSec snapshot](https://github.com/RustSec/advisory-db/tree/a2b2d223778c83426a56eee2f20ae3eb3127c50e).
+Matching records were in patched or unaffected ranges, including the
+2026 rustls 0346–0349, rustls-webpki 0382 and aws-lc-sys 0044–0048
+records. RUSTSEC-2025-0010 excludes ring versions at or above 0.17.
+This review covers published RustSec records only. The Wayvex proxy
+maintainer must recheck RustSec, vendor advisories, native code, features,
+checksums and licenses at each update and before release. AWS-LC fixes
+can require a new aws-lc-sys minor line. Block affected builds, refresh
+the lock, repeat both workspaces and isolated acceptance, and require
+independent review.
+
+The separate TLS fixtures used Python 3.12.14, Python ssl with OpenSSL
+3.5.8, cryptography 50.0.0 and curl 8.14.1 with OpenSSL 3.5.7. These
+test tools are outside the shipped dependency graph.
+
+## Notices before distribution
+
+Keep Wayvex under MPL-2.0 and provide corresponding source information.
+Collect actual copyright, permission and disclaimer texts from each
+distributed package. This inventory is for source review. A final
+artifact-specific notice bundle and review are still required.
+
+- Most Linux Rust packages offer MIT. Preserve those notices and the
+  Unicode-3.0 terms for unicode-ident. Use MIT-0 for dunce, BSD-3-Clause
+  for subtle and ISC for rustls-webpki and untrusted.
+- Preserve the aws-lc-rs LICENSE and both the aws-lc-sys LICENSE and
+  aws-lc/LICENSE in full, including inherited notices. These include
+  ISC, Apache-2.0, MIT and BSD-3-Clause obligations. Retain applicable
+  NOTICE files and Apache-2.0 license text.
+- Recompute the inventory for any other platform or source bundle.
+  In particular, bundling disabled ring sources adds Apache-2.0 and ISC
+  notices. No artifact is approved for release.
