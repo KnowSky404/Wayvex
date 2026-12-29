@@ -2,7 +2,7 @@
 
 Revision 1 · [WVX-014](https://github.com/KnowSky404/Wayvex/issues/75) · base `b3c67e2`
 
-Use these results only for the [two pinned, unsigned archives](beta1-baseline.md#b3--trial-readiness-and-outstanding-work)
+Use the B1–B3 archive results only for the [two pinned, unsigned archives](beta1-baseline.md#b3--trial-readiness-and-outstanding-work)
 on trusted, isolated x86-64 GNU Linux. Beta.2 names the qualification
 milestone. It introduces no new binary, network permissions or installer.
 
@@ -23,7 +23,8 @@ Both Debian 12 proxy binaries failed at startup with missing
 `GLIBC_2.38` (exit 1). Both offline binaries printed the expected version.
 A working offline version check alone cannot qualify a distribution.
 Keep the existing installation on incompatible hosts. Do not replace the
-system C library. Retest separately built archives before claiming support.
+system C library. See the [Debian 12 source trial](#debian-12-source-builds)
+for a local build option. Retest separately built archives before claiming support.
 
 ## B1 · verify inputs
 
@@ -81,3 +82,68 @@ as `$IMAGE` with no external endpoints.
 docker run --rm --network none -v "$INPUTS:/inputs:ro" -v "$DRIVER:/opt/python:ro" \
   "$IMAGE" /opt/python/bin/python3.12 -B /inputs/test_platform_install.py /inputs
 ```
+
+## Debian 12 source builds
+
+If the proxy reports a missing `GLIBC_2.38`, keep the current installation
+intact. On a trusted, isolated Debian 12 x86-64 GNU host, build both programs
+locally in a fresh directory. Keep the system C library unchanged. A binary
+built against a newer glibc can require symbols unavailable on this host.
+
+Start at a verified source root with the [pinned tools and prefetched
+dependencies](../proxy/README.md#build-and-run). Use a private executable
+temporary filesystem. Run once per revision and retain each output path.
+
+```sh
+set -eu
+out=$(mktemp -d)
+cargo build --release --frozen --target-dir "$out/offline"
+cargo build --release --frozen --manifest-path proxy/Cargo.toml --target-dir "$out/proxy"
+for binary in "$out/offline/release/wayvex" "$out/proxy/release/wayvex"
+do
+  "$binary" --version
+  "$binary" validate tests/fixtures/policy.wvx
+  "$binary" explain tests/fixtures/policy.wvx host office.example
+done
+printf '%s\n' "$out"
+```
+
+Check both versions against the source, require `valid` and compare the
+explanations. Set `new` and `old` to the printed Alpha.4 and Alpha.2
+directories. From the newer checkout run the [single-build trials and
+A67 recovery rehearsal](releases.md#automated-first-use) with Python 3.11+.
+
+```sh
+set -eu
+candidate="${new:?}/proxy/release/wayvex"
+previous="${old:?}/proxy/release/wayvex"
+python3 -B scripts/test_first_use.py --smoke "$previous"
+python3 -B scripts/test_first_use.py --smoke "$candidate"
+python3 -B scripts/test_first_use.py "$candidate" "$previous"
+```
+
+Retain both old executables and their matching configuration.
+Stop the proxy and disable reload and statistics signals
+before downgrading. Never roll back to revoked permissions.
+
+### Scope of the source trial
+
+The [source trial](https://github.com/KnowSky404/Wayvex/commit/4e949aad05a25ccffdf9e16b05d59692540a136b79b6316145c0f349e8fd2f05)
+used main at `4e949aa` (Alpha.4) and the Alpha.2 tag at `658aa38`.
+Both were built in separate network-disabled x86-64 containers using
+`python@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3`
+with Rust and Cargo 1.100.1, GCC 12.2.0, binutils 2.40 and glibc 2.36.
+The test host used Linux 6.18.64. The runtime was the separate Debian 12
+slim image [pinned above](#reproduce-the-container-checks), with Python 3.12
+and only loopback available.
+
+All four executables reported the expected versions, validated the fixture
+and selected `west` for `office.example`. The highest GLIBC version in
+each ELF version table was 2.34. Both proxies passed the HTTP 200/403
+trial. A67 confirmed Alpha.4 rejected a missing policy and the Alpha.2
+proxy recovered with its matching configuration on the same listener.
+
+The published Alpha.2 proxy and the separate [Alpha.4 archive candidate](https://github.com/KnowSky404/Wayvex/issues/77#issuecomment-8185185414)
+both failed `--version` with missing `GLIBC_2.38` and exit 1 on that same
+runtime. These source checks do not qualify any archive, installer,
+earlier glibc version or other kernel.

@@ -25,6 +25,9 @@ The [Alpha.2 preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-a
 x86-64 GNU testing. The [Alpha.1 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
 requires a configuration without DNS grants. [Build and verification instructions](proxy/PACKAGING.md)
 cover both the opt-in proxy and the default offline CLI.
+On Debian 12, the published Alpha.2 proxy requires a newer glibc.
+Follow the [local source build procedure](docs/beta2-platforms.md#debian-12-source-builds)
+and test both executables before switching.
 
 To [try a verified proxy build](docs/releases.md#automated-first-use) on an
 isolated Linux host with Python 3.11+, run this from the repository root.
