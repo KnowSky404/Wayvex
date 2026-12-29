@@ -72,6 +72,11 @@ pub struct Generations {
 }
 
 impl Generations {
+    #[cfg(test)]
+    pub(crate) fn exhaust_numbers_for_test(&mut self) {
+        self.last = u64::MAX;
+    }
+
     pub fn new(initial: Imported) -> Self {
         Self {
             active: Generation(Arc::new(Entry {

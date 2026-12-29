@@ -106,6 +106,10 @@ pub struct Imported {
 }
 
 impl Imported {
+    pub(crate) fn source_bytes(&self) -> &[u8] {
+        &self.source
+    }
+
     /// Dispatch explicitly. The 1 MiB limit applies to this API only.
     pub fn parse(bytes: &[u8]) -> Result<Self, ImportError> {
         use ErrorKind::*;
