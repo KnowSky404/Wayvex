@@ -25,6 +25,15 @@ x86-64 GNU testing. The [Alpha.1 release](https://github.com/KnowSky404/Wayvex/r
 requires a configuration without DNS grants. [Build and verification instructions](proxy/PACKAGING.md)
 cover both the opt-in proxy and the default offline CLI.
 
+To [try a verified proxy build](docs/releases.md#automated-first-use) on an
+isolated Linux host with Python 3.11+, run this from the repository root.
+It uses temporary files and private loopback peers. HTTP 403 confirms the
+test policy blocked the second request.
+
+```sh
+python3 -B scripts/test_first_use.py --smoke /absolute/path/to/wayvex
+```
+
 The Alpha.4 candidate adds [live replacement and redacted counters](proxy/README.md#live-configuration-and-counters)
 to the optional Linux proxy. It retains the Alpha.3 [offline proxy checks](docs/specs/alpha3-check.md)
 and [decision diagnostics](docs/specs/alpha3-inspect.md) to the opt-in build.
