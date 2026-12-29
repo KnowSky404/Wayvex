@@ -94,6 +94,10 @@ class AlphaRecord(unittest.TestCase):
             self.build.write_bytes(document(self.record))
             self.check()
 
+    def test_record_with_a_second_hard_link_is_rejected(self):
+        (self.root / "alias").hardlink_to(self.build)
+        self.check()
+
     def test_non_executable_and_linked_inputs(self):
         (self.package / "wayvex").chmod(0o600)
         self.check()

@@ -19,8 +19,9 @@ def reject_constant(_):
 def check(package, commit):
     require(re.fullmatch(r"[0-9a-f]{64}", commit), "expected full commit ID")
     path = package / "BUILD.json"
-    require(path.resolve() == path.absolute() and stat.S_ISREG(path.lstat().st_mode),
-            "expected regular build record")
+    info = path.lstat()
+    require(path.resolve() == path.absolute() and stat.S_ISREG(info.st_mode)
+            and info.st_nlink == 1, "expected a regular build record with one link")
     with path.open("rb") as stream:
         raw = stream.read(REPORT_LIMIT + 1)
     require(len(raw) <= REPORT_LIMIT, "oversized build record")
