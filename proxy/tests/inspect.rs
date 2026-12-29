@@ -179,3 +179,24 @@ fn http_authority_rejection_precedes_a_valid_socks_pin() {
         ),
     );
 }
+
+#[test]
+fn deferred_protocols_cannot_select_a_listener_or_outlet() {
+    for host in ["127.0.0.1", "[::1]"] {
+        let config = format!(
+            "proxy 1\nlisten socks5 {host}:1080\nallow {host}:80\n\
+             outlet sentinel socks5 {host}:1081\ndefault via sentinel"
+        );
+        inspect(
+            &config,
+            Ok("grant=1 protocol=socks5 decision=outlet-1 dns=off runtime=unknown\n"),
+        );
+        for kind in ["udp", "socks5-udp", "vless", "reality", "vless-reality"] {
+            let listener = config.replace("listen socks5", &format!("listen {kind}"));
+            inspect(&listener, Err("listener"));
+            let outlet =
+                config.replace("outlet sentinel socks5", &format!("outlet sentinel {kind}"));
+            inspect(&outlet, Err("outlet"));
+        }
+    }
+}
