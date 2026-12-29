@@ -113,13 +113,45 @@ Use `./offline/wayvex` for offline-only work.
 Keep a listener stopped when required authentication
 is unavailable. No service installation or host configuration is needed.
 
+## Rebuild from the archive
+
 The archive includes Wayvex source for both release binaries under
 `source/`, licensed under Mozilla Public License 2.0. See LICENSE for
 terms, including the source availability and modification requirements.
 The included source is the release module set from Cargo dep-info. Use
-the full reviewed Git tree for development and tests. With Rust 1.100.1,
-the native prerequisites and the locked Cargo cache, build from `source/`
-using `cargo build --release --frozen` for offline and
-`cargo build --release --frozen --manifest-path proxy/Cargo.toml` for the
-proxy. Third-party terms and acknowledgments are in notices/ and
-DEPENDENCIES.md. The archive includes no registry source cache.
+the full reviewed Git tree for development and tests. Third-party terms
+and acknowledgments are in notices/ and DEPENDENCIES.md.
+
+Install Rust 1.100.1 and the native prerequisites. Prepare the locked
+Cargo cache separately. The archive contains no registry cache. Both
+programs are named `wayvex`. A shared Cargo target directory lets the
+second build replace the first. From the extracted top level, use a
+private executable temporary filesystem and separate outputs. If you
+set `TMPDIR`, use an absolute path. Run both blocks in the same shell.
+
+```sh
+set -eu
+out=$(mktemp -d)
+(
+  cd source
+  cargo build --release --frozen --target-dir "$out/offline"
+  cargo build --release --frozen --manifest-path proxy/Cargo.toml --target-dir "$out/proxy"
+)
+offline="$out/offline/release/wayvex"
+proxy="$out/proxy/release/wayvex"
+printf '%s\n' "$offline" "$proxy"
+```
+
+Both programs report the same version and help. To confirm their roles,
+use the synthetic `proxy.conf` above. The offline program should print
+a usage error and exit 2. The proxy should validate the file without
+opening a listener. These checks do not start the test server.
+
+```sh
+test "$("$offline" --version)" = 0.2.0-alpha.4
+test "$("$proxy" --version)" = 0.2.0-alpha.4
+status=0
+"$offline" check proxy.conf || status=$?
+test "$status" = 2
+"$proxy" check proxy.conf
+```
