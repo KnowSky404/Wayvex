@@ -4,7 +4,7 @@
 
 Freeze these behaviors for the isolated Linux x86-64 GNU preview.
 The baseline still reports `0.2.0-alpha.4`. RC names a qualification
-milestone. The [published Alpha.2](../proxy/ALPHA.md) lacks newer commands.
+milestone. The [published Alpha.2](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2) lacks newer commands.
 
 ## Compatibility contract
 
