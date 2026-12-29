@@ -93,6 +93,28 @@ lock and actual Cargo build graph. Verify all referenced notices against
 the archives, including AWS-LC and fiat-crypto, Rust library notices and
 the MPL source offer. Record hashes and sizes outside the package.
 
+Before executing either binary, check the highest required GLIBC symbol
+version in each against the oldest glibc in the proposed test matrix.
+Use a verified, quiescent package directory, Python 3.11+ and GNU readelf
+on a trusted PATH. This example checks the Debian 13 reference host.
+
+```sh
+python3 -B scripts/test_check_glibc.py
+python3 -B scripts/check_glibc.py "$candidate" 2.41
+```
+
+The screen reads both x86-64 ELF files without running them. It compares
+numeric versions in the GNU version needs table, excluding weak references.
+Exit 0 means both fit the supplied baseline. Exit 1 with both versions
+printed means at least one exceeds it. Exit 1 without a report means the
+check could not complete. Check inputs and tool versions. Usage errors
+return 2. The Debian 13 Alpha.4 candidate reports proxy 2.38 and offline
+2.34. Testing against Debian 12 with `2.36` therefore fails. Stop
+qualification for that target.
+See the [Debian 12 source builds](../docs/beta2-platforms.md#debian-12-source-builds)
+for an alternative. A pass still requires target runtime tests, including
+other library dependencies, startup and recovery.
+
 Run the [complete acceptance plan](ACCEPTANCE.md) with the extracted
 `wayvex` as the binary argument to the plaintext, HTTPS, authentication,
 legacy matrix, reload loopback, DNS loopback and DNS matrix Python suites. Repeat with
