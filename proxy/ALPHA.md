@@ -1,7 +1,9 @@
 # Wayvex 0.2.0-alpha.4 · unsigned candidate
 
-Use only on an isolated, trusted Linux x86-64 GNU host. The checked build
-uses Debian 13, glibc 2.41, libgcc_s and the system dynamic loader.
+Use only on an isolated, trusted Linux x86-64 GNU host. The Debian 13
+reference host uses glibc 2.41, libgcc_s and the system dynamic loader.
+Builds with the same version can require different glibc symbols. Check
+the tested platforms for the exact archive digest before running either binary.
 No installer, public service, Windows, macOS or mobile support is claimed.
 This preview is unsigned.
 

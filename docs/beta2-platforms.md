@@ -24,7 +24,8 @@ Both Debian 12 proxy binaries failed at startup with missing
 A working offline version check alone cannot qualify a distribution.
 Keep the existing installation on incompatible hosts. Do not replace the
 system C library. See the [Debian 12 source trial](#debian-12-source-builds)
-for a local build option. Retest separately built archives before claiming support.
+for a local build option. A [separate packaging trial](#debian-12-archive-trial)
+tested a newer revision on both Debian versions.
 
 ## B1 · verify inputs
 
@@ -151,3 +152,28 @@ The published Alpha.2 proxy and the separate [Alpha.4 archive candidate](https:/
 both failed `--version` with missing `GLIBC_2.38` and exit 1 on that same
 runtime. These source checks do not qualify any archive, installer,
 earlier glibc version or other kernel.
+
+## Debian 12 archive trial
+
+The build host matters even when the version string is unchanged.
+Two clean checkouts of [`c8beee3`](https://github.com/KnowSky404/Wayvex/commit/c8beee3bcd254bd977889d87f056c37fb68ea0e79def78887a1ab6898704aa03)
+produced byte-identical unsigned Alpha.4 archives using the
+[package procedure](../proxy/PACKAGING.md) in the network-disabled
+Debian 12 build image above. Git 2.56.1 ran with its own loader and libraries
+for repository checks. Compilation used the image's GCC 12.2.0, binutils
+2.40 and glibc 2.36 with Rust and Cargo 1.100.1.
+
+The archive was 2,456,211 bytes with SHA-256
+`508cf7567927196230daf299834934084b461b5b0e6c3dce9b6fdbb9416896b5`.
+Both executables required at most `GLIBC_2.34` in their version needs
+tables. The record, packaged sources, native library digest and crate
+notices matched the second build.
+
+On the separate Debian 12 slim runtime and Debian 13.7 host, the extracted
+pair passed 60 CLI tests per platform. The proxy passed the HTTP 200/403
+trial and A67 rollback on both. Recovery used a locally built Alpha.2 on
+Debian 12 and the published Alpha.2 on Debian 13. Both hosts shared Linux
+6.18.64.
+
+This trial covers only the digest above. It leaves the historical matrix
+unchanged. No glibc 2.34 runtime, installer or new release was tested.
