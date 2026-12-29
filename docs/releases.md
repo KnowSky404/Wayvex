@@ -13,7 +13,25 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
-## Second Alpha candidate
+## Automated first use
+
+A67 · Linux x86-64 GNU · opt-in only. Follow the [package procedure](../proxy/PACKAGING.md)
+and verify both unsigned archives against separately recorded digests before
+extracting into private directories. Check both internal SHA256SUMS files.
+Use a trusted, isolated host with Python 3.11+ and no real credentials.
+
+```sh
+python3 -B scripts/test_first_use.py "$candidate/wayvex" "$alpha2/wayvex"
+```
+
+Pass requires the expected versions, successful check and inspect while
+the port is occupied, HTTP 200 for the allowed target, HTTP 403 and zero
+connections to the denied target, clean termination and a repeat using
+the restored Alpha.2 binary and configuration. A failure returns nonzero.
+Stop on failure and follow the [safety plan](specs/alpha3-safety.md).
+This rehearsal does not count toward the [Beta.1 trials](https://github.com/KnowSky404/Wayvex/issues/81).
+
+## Second Alpha candidate (historical)
 
 The proposed 0.2.0-alpha.2 follows the published 0.2.0-alpha.1 and
 precedes 0.2.0. This compatible addition to the same prerelease line
