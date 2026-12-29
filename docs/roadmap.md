@@ -1,0 +1,85 @@
+# Wayvex product roadmap
+
+Wayvex is an independent, headless Rust routing core. Our first users are
+developers testing policies and proxy behavior on a trusted, isolated Linux
+host. They need to check a configuration, understand a routing decision and
+verify that the proxy honors it.
+
+## Available today
+
+- The default CLI validates and explains v1 policy offline. The Rust library
+  also imports v2, compares staged generations and evaluates synthetic health
+  data. Changing a running proxy configuration still requires a restart.
+- [Alpha.1](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
+  added an optional TCP proxy with HTTP/1.1, CONNECT, HTTPS proxy hops,
+  SOCKS5, a mixed listener, hop authentication and at most one upstream.
+- [Alpha.2](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2)
+  added opt-in A or AAAA resolution for explicitly granted .test names,
+  ports and loopback addresses through an owned, non-forwarding fixture.
+  The [preview](../proxy/ALPHA.md) is unsigned and limited to isolated
+  Linux x86-64 GNU tests. Keep all endpoints on owned loopback.
+
+## Planned outcomes
+
+Use the [milestones](https://github.com/KnowSky404/Wayvex/milestones) to
+track acceptance. The sequence below carries no delivery dates or authority
+to expand network access, merge changes or publish releases.
+
+| Stage | User outcome | Evidence required to proceed |
+| --- | --- | --- |
+| Alpha.3 | Check and diagnose a proxy configuration before startup | Complete the [first-use checklist](#alpha3-first-use) |
+| Alpha.4 | Replace configuration safely and inspect session state | Invalid replacements preserve the active generation. Revoked grants cannot survive through caches. Test draining and recovery. |
+| Alpha.5 | Decide which network environments can be supported | Review authentication, DNS, destination limits and rollback. Record a go or hold decision before any scope change. |
+| Alpha.6 | Understand choices as health changes | Test stale signals, outages, recovery and bounded failover. |
+| Alpha.7 | Evaluate UDP and additional protocols | Require a demonstrated need, separate contract, security review and isolated interoperability tests for each. |
+| Alpha.8 | Integrate with a local client | Test management access controls, versioned imports, migration and rollback. |
+| Beta.1 | Complete controlled trials | Measure latency, resource limits and recovery under load. Triage trial failures. |
+| Beta.2 | Install and upgrade on qualified platforms | Publish results per platform for clean installation, upgrade and rollback. |
+| RC | Rely on stable interfaces | Freeze compatibility rules, resolve critical audit findings and rehearse recovery. |
+| 1.0 | Maintain supported installations | Verify signatures and upgrades, document security response, support periods and deprecation policy. |
+
+TUN and native clients have no scheduled delivery. The deferred
+[REALITY proposal](specs/deferred-reality.md) remains subject to the
+[security review](specs/secure-transport-s0.md). No protocol is implicitly
+approved by a milestone.
+
+## Alpha.3 first use
+
+Follow the [Alpha.3 issues](https://github.com/KnowSky404/Wayvex/milestone/1).
+
+1. **WVX-001/002** Reconcile published guides, roadmap and tracked work.
+2. **WVX-003** Validate proxy files with the startup loader without opening
+   sockets. Preserve the default CLI and its output.
+3. **WVX-004/005** Compare explanations against actual static decisions for
+   Direct, a selected outlet and denial. Mark dynamic results unknown.
+   Check both output streams for leaked inputs and secrets.
+4. **WVX-006** Have three first-time testers independently verify the archive,
+   start the proxy, confirm forwarding, diagnose a denial and roll back.
+   Aim for three completions. Record time and blockers with consent.
+   An Alpha.1 rollback requires a configuration without DNS grants.
+5. **WVX-007** Define safety review criteria for future network changes.
+
+## Design dependencies
+
+X indicates direct impact. 0 indicates no direct impact.
+
+| Requirement | Guides and examples | Shared static decisions | Activation and revocation | Release recovery |
+| --- | --- | --- | --- | --- |
+| Reproduce setup | X | 0 | 0 | 0 |
+| Explain before startup | X | X | 0 | 0 |
+| Recover from invalid changes | 0 | X | X | 0 |
+| Roll back an upgrade | X | 0 | X | X |
+
+Reuse startup decisions to prevent drift. Keep restart-based loading until
+revocation and recovery tests pass. Prioritize installation fixes if trial
+users cannot reach the diagnostic steps.
+
+## After each preview
+
+Review first-use completion, time to diagnose a denial, decision mismatches,
+unauthorized connections and rollback results. Use consented, redacted
+observations. Pause promotion on unauthorized access, credential exposure
+or failed recovery. Provide safe shutdown instructions and repeat the failed
+case and full acceptance suite before resuming. Publish migration examples,
+replacement options and support deadlines before retiring an interface.
+Preserve [release history](releases.md) and checksums.
