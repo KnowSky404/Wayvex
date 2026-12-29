@@ -11,12 +11,13 @@ Obtain the expected archive SHA-256 through a trusted review handoff.
 Compare it with the local archive before extraction. Stop on mismatch.
 An unsigned archive and its own checksum cannot authenticate a publisher.
 Unpack the verified archive into a fresh private directory. From the
-extracted top level run the following commands.
+extracted top level run the following commands. Require all checksums
+to pass and both versions to read `0.2.0-alpha.4`. Stop on any mismatch.
 
 ```sh
-sha256sum -c SHA256SUMS
-./offline/wayvex --help
-./wayvex --help
+sha256sum --check --strict --quiet SHA256SUMS &&
+  ./offline/wayvex --version &&
+  ./wayvex --version
 ```
 
 Both binaries support offline validate and explain with unchanged v1
@@ -24,15 +25,18 @@ policy semantics and exit codes. The help text remains the offline CLI
 contract. The default source build produces the offline binary. Only the
 opt-in binary at the archive root adds `check FILE`, `inspect FILE` and `serve FILE`.
 
-For a minimal test choose two unused loopback ports. In a separate
-terminal use Python 3.11+ to serve a fresh directory containing only a
-synthetic text file. Select HTTP/1.1 explicitly. The default HTTP/1.0
-response is rejected by the proxy.
+For a minimal test choose unused loopback ports 1080 and 18080. If either
+is busy, choose a free port and update every occurrence below. Leave
+the existing process alone.
+
+In a separate terminal use Python 3.11+ to serve a fresh directory
+containing only a synthetic text file. Select HTTP/1.1 explicitly.
+The proxy rejects the default HTTP/1.0 response.
 
 ```sh
-scratch=$(mktemp -d)
-printf 'Wayvex loopback OK\n' > "$scratch/check.txt"
-python3 -m http.server 18080 --protocol HTTP/1.1 --bind 127.0.0.1 --directory "$scratch"
+scratch=$(mktemp -d) &&
+printf 'Wayvex loopback OK\n' > "$scratch/check.txt" &&
+python3 -I -B -u -m http.server 18080 --protocol HTTP/1.1 --bind 127.0.0.1 --directory "$scratch"
 ```
 
 Save the following as `proxy.conf` beside the archive binary.
@@ -51,12 +55,28 @@ files without dialing. An invalid file returns 3. A valid policy can still
 deny a destination. Runtime outcomes remain unknown until connection.
 
 Start `./wayvex serve proxy.conf`. After `proxy ready`, try both branches
-from another terminal. Each must return the same test line.
+from another terminal with curl. Keep the per-command proxy options
+even on loopback. Both requests must print `Wayvex loopback OK` and
+`HTTP 200`. Confirm the server received two requests.
 
 ```sh
-curl -q --noproxy '' --proxy http://127.0.0.1:1080 http://127.0.0.1:18080/check.txt
-curl -q --noproxy '' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/check.txt
+curl -q -sS --max-time 5 --noproxy '' -w 'HTTP %{http_code}\n' --proxy http://127.0.0.1:1080 http://127.0.0.1:18080/check.txt
+curl -q -sS --max-time 5 --noproxy '' -w 'HTTP %{http_code}\n' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/check.txt
 ```
+
+## Verify a denial
+
+Keep both processes running. Send the unlisted synthetic name through
+the same HTTP proxy. Expect only `HTTP 403` and no new server request.
+
+```sh
+curl -q -sS --max-time 5 --noproxy '' -w 'HTTP %{http_code}\n' --proxy http://127.0.0.1:1080 http://unlisted.test:18080/check.txt
+```
+
+The two `direct` decisions in `inspect` apply only to the numeric grant.
+The same port with a different host has no grant. Wayvex refuses the
+request without resolving the name. Stop both processes if any result
+is unexpected.
 
 ## Local control
 
@@ -103,11 +123,14 @@ rotation, acknowledgement and recovery. Disable signals before downgrading.
 Stop both test processes with Ctrl-C to clear the proxy cache. Stop any
 separate DNS fixture, remove explicit client proxy settings and discard
 temporary credentials. Disable reload and statistics signals before restarting
-an older version. Restore both retained Alpha.2 executables and their matching
-files. Use Alpha.3 only if upgrading from that private candidate. Alpha.2
-lacks `check` and `inspect`. Confirm both versions and repeat the allowed
-and denied requests on owned loopback before resuming. Keep the proxy
-stopped if the previous configuration would restore revoked access.
+an older version. If the old configuration would restore revoked access,
+keep the proxy stopped. Otherwise restore both retained Alpha.2
+executables and their matching files. Use Alpha.3 only if upgrading from
+that private candidate. Alpha.2 lacks `check` and `inspect`. Verify the
+older package and both version strings against its own trusted handoff.
+Restart the synthetic server and use the older proxy with its saved
+mixed-listener example.
+Repeat the two HTTP 200 checks and the HTTP 403 check before resuming.
 
 Use `./offline/wayvex` for offline-only work.
 Keep a listener stopped when required authentication
