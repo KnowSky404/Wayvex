@@ -82,10 +82,11 @@ If a parent component is reported (exit 1), use the full trusted path
 from extraction. Neither checker prints the supplied path.
 
 ```sh
+set -eu
 mkdir "$work/check"
 tar -xzf "$work/first-out/$name.tar.gz" -C "$work/check"
 candidate="$work/check/$name"
-(cd "$candidate" && sha256sum -c SHA256SUMS)
+(cd "$candidate" && sha256sum --check --strict SHA256SUMS)
 python3 -B scripts/test_check_alpha.py
 python3 -B scripts/check_alpha.py "$candidate" "${CANDIDATE:?}" \
   --build "$work/other" "$work/second-out"

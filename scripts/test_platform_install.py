@@ -51,6 +51,11 @@ def activate(root: Path, name: str, installed: dict[str, dict[str, str]]) -> Non
         link.replace(current)
 
 
+def verify_contents(directory):
+    subprocess.run(["sha256sum", "--check", "--strict", "--status", "SHA256SUMS"],
+                   cwd=directory, check=True, timeout=30)
+
+
 def install(root, inputs, name):
     version = "0.2.0-alpha." + name[-1]
     prefix = f"wayvex-{version}-x86_64-unknown-linux-gnu"
@@ -65,8 +70,7 @@ def install(root, inputs, name):
         # Only the two byte-identical, previously reviewed tarballs may reach tar.
         subprocess.run(["tar", "-xzf", archive], cwd=private, check=True, timeout=30)
         extracted = private / prefix
-        subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"],
-                       cwd=extracted, check=True, timeout=30)
+        verify_contents(extracted)
         # Keep the verified pair independent of the retained slot's manifest.
         hashes = {role: sha256(extracted / role) for role in BINARIES}
         for binary in BINARIES:
