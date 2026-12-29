@@ -13,6 +13,11 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
+## Beta.2 platform verification
+
+See the [tested platform matrix](beta2-platforms.md) for private archive
+installation, upgrade and rollback. The milestone does not publish a build.
+
 ## Fourth Alpha candidate
 
 0.2.0-alpha.4 adds [local control signals](specs/alpha4-runtime.md) to
