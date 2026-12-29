@@ -9,6 +9,11 @@ integrated revision and separate authorization.
 
 ## Inputs
 
+- Use Git with SHA-256 and `--no-lazy-fetch` support. If the packager
+  cannot read the HEAD tree, run `git --no-lazy-fetch --version`.
+  Git 2.39.5 on Debian 12 rejects that option. Use a compatible Git for
+  packaging and keep the offline checks enabled. If the command succeeds,
+  verify the checkout and HEAD against the reviewed revision.
 - Use trusted, complete and quiescent Linux x86-64 GNU worktrees. Keep
   Cargo configuration, outputs and overrides out of the checkout and
   its ancestors. Use simple absolute paths without whitespace, colons
