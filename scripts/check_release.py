@@ -1,4 +1,4 @@
-"""Read-only checks for the single Wayvex CLI release line (Python 3.11+)."""
+"""Read-only checks for the shared Wayvex CLI release line (Python 3.11+)."""
 
 import argparse
 from pathlib import Path
@@ -37,10 +37,10 @@ def precedence(version):
     return numbers, prerelease is None, tuple(parts)
 
 
-def manifest_version(manifest):
+def manifest_version(manifest, name="wayvex"):
     package = manifest.get("package")
-    if not isinstance(package, dict) or package.get("name") != "wayvex":
-        raise ValueError("expected the wayvex package in Cargo.toml")
+    if not isinstance(package, dict) or package.get("name") != name:
+        raise ValueError(f"expected the {name} package in Cargo.toml")
     if package.get("publish") is not False:
         raise ValueError("expected publish = false")
     version = package.get("version")
@@ -54,15 +54,36 @@ def source_version(root):
     with (root / "Cargo.lock").open("rb") as file:
         packages = tomllib.load(file).get("package")
     check_lock(version, packages)
+
+    with (root / "proxy/Cargo.toml").open("rb") as file:
+        proxy = tomllib.load(file)
+    if manifest_version(proxy, "wayvex-proxy") != version:
+        raise ValueError("proxy/Cargo.toml version differs from Cargo.toml")
+    dependencies = proxy.get("dependencies")
+    core = dependencies.get("wayvex") if isinstance(dependencies, dict) else None
+    if (not isinstance(core, dict) or core.get("path") != ".."
+            or core.get("package", "wayvex") != "wayvex"):
+        raise ValueError("expected proxy dependency on the local wayvex package")
+    with (root / "proxy/Cargo.lock").open("rb") as file:
+        check_proxy_lock(version, tomllib.load(file).get("package"))
     return version
 
 
-def check_lock(version, packages):
+def local_packages(packages):
     if not isinstance(packages, list) or not all(isinstance(p, dict) for p in packages):
         raise ValueError("invalid Cargo.lock package list")
-    local = [p for p in packages if p.get("name") == "wayvex" and "source" not in p]
-    if len(local) != 1 or local[0].get("version") != version:
+    return [(p.get("name"), p.get("version")) for p in packages if "source" not in p]
+
+
+def check_lock(version, packages):
+    if [v for name, v in local_packages(packages) if name == "wayvex"] != [version]:
         raise ValueError("Cargo.lock must contain one matching local wayvex version")
+
+
+def check_proxy_lock(version, packages):
+    local = local_packages(packages)
+    if len(local) != 2 or ("wayvex", version) not in local or ("wayvex-proxy", version) not in local:
+        raise ValueError("proxy lock mismatch in proxy/Cargo.lock")
 
 
 def git(root, *args):
