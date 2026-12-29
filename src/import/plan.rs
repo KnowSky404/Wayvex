@@ -108,48 +108,60 @@ impl Choice {
     }
 }
 
-fn select(mode: Mode<'_>, members: &[&str], children: &[&Choice]) -> Result<Choice, ErrorKind> {
-    let (index, examined) = match mode {
-        Mode::First => match children.iter().position(|child| child.available()) {
-            Some(i) => (i, 0..i + 1),
-            None => (0, 0..children.len()),
-        },
-        Mode::Explicit(_) | Mode::Latency => {
-            let strategy = match mode {
-                Mode::Explicit(id) => strategy::Strategy::Explicit(id),
-                _ => strategy::Strategy::MinLatency,
-            };
-            let inputs: Vec<_> = members
-                .iter()
-                .zip(children)
-                .map(|(id, child)| strategy::Member {
-                    id,
-                    available: child.available(),
-                    latency_ms: child.latency,
-                })
-                .collect();
-            let selected = strategy::choose(strategy, &inputs).map_err(|_| InvalidGraph)?;
-            match selected.winner {
-                Some(i) => (i, selected.examined),
-                None if matches!(mode, Mode::Explicit(_)) => {
-                    // An unavailable selection propagates its own failure only.
-                    (selected.examined.start, selected.examined)
-                }
-                None => {
-                    return Ok(Choice {
-                        candidate: None,
-                        action: Action::Unavailable,
-                        reason: "no-eligible-latency",
-                        latency: None,
-                        examined: selected.examined,
-                    });
+fn select<'a>(
+    mode: Mode<'_>,
+    members: &[&'a str],
+    children: &[usize],
+    choices: &[Option<Choice>],
+    inputs: &mut Vec<strategy::Member<'a>>,
+) -> Result<Choice, ErrorKind> {
+    let child = |i: usize| choices[children[i]].as_ref().ok_or(InvalidGraph);
+    let propagate = |i, examined| {
+        let mut result = child(i)?.clone();
+        result.examined = examined;
+        Ok(result)
+    };
+    let strategy = match mode {
+        Mode::First => {
+            // The topology already validates every edge. Only inspect the prefix
+            // through the winner, or propagate the first failure on exhaustion.
+            for i in 0..children.len() {
+                let choice = child(i)?;
+                if choice.available() {
+                    return propagate(i, 0..i + 1);
                 }
             }
+            return propagate(0, 0..children.len());
         }
+        Mode::Explicit(id) => strategy::Strategy::Explicit(id),
+        Mode::Latency => strategy::Strategy::MinLatency,
     };
-    let mut child = children[index].clone();
-    child.examined = examined;
-    Ok(child)
+
+    inputs.clear();
+    inputs.reserve(members.len());
+    for (i, id) in members.iter().enumerate() {
+        let choice = child(i)?;
+        inputs.push(strategy::Member {
+            id,
+            available: choice.available(),
+            latency_ms: choice.latency,
+        });
+    }
+    let selected = strategy::choose(strategy, inputs).map_err(|_| InvalidGraph)?;
+    match selected.winner {
+        Some(i) => propagate(i, selected.examined),
+        // An unavailable explicit selection propagates its own failure only.
+        None if matches!(mode, Mode::Explicit(_)) => {
+            propagate(selected.examined.start, selected.examined)
+        }
+        None => Ok(Choice {
+            candidate: None,
+            action: Action::Unavailable,
+            reason: "no-eligible-latency",
+            latency: None,
+            examined: selected.examined,
+        }),
+    }
 }
 
 // Resolve each membership once, preserving declaration order across frames.
@@ -225,6 +237,8 @@ fn evaluate(
     samples: Option<&super::scenario::Samples<'_>>,
 ) -> Result<Vec<Option<Choice>>, ErrorKind> {
     let mut choices = vec![None; body.rows.len()];
+    // Reuse capacity within this evaluation, never across snapshots.
+    let mut inputs = Vec::new();
     for &index in &topology.order {
         let choice = match &body.rows[index].item {
             Item::Candidate { id, value } => {
@@ -243,13 +257,13 @@ fn evaluate(
                 };
                 Choice::leaf(index, candidate, now, body.max_age)?
             }
-            Item::Group { mode, members, .. } => {
-                let children = topology.children[index]
-                    .iter()
-                    .map(|&child| choices[child].as_ref().ok_or(InvalidGraph))
-                    .collect::<Result<Vec<_>, _>>()?;
-                select(*mode, members, &children)?
-            }
+            Item::Group { mode, members, .. } => select(
+                *mode,
+                members,
+                &topology.children[index],
+                &choices,
+                &mut inputs,
+            )?,
             _ => return Err(InvalidGraph),
         };
         choices[index] = Some(choice);
@@ -458,6 +472,8 @@ group x explicit a c a
 group y latency a b
 group z first y x
 group safe first z c b
+group preferred first c z b
+group pinned explicit a a b
 rule failed host test.example z
 default safe",
         )
@@ -471,6 +487,10 @@ default safe",
         assert_eq!(choice(4).examined, 0..2);
         assert_eq!(choice(5).examined, 0..2);
         assert_eq!(choice(6).examined, 0..2);
+        assert_eq!(choice(7).examined, 0..1);
+        // Reusing a member ID across groups must not create a second match.
+        assert_eq!(choice(8).examined, 0..1);
+        assert_eq!(choice(8).reason, "stale");
         let result = plan.explain(&Target::parse("host", "test.example").unwrap());
         assert_eq!(result.action(), Action::Unavailable);
         assert_eq!(result.candidate(), None);
