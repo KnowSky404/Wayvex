@@ -63,8 +63,11 @@ All registry and native inputs keep their original flags. Repeat the
 review on any dependency, workspace or compiler change. The offline
 build does not use the wrapper.
 
-The archive uses sorted
-regular files with fixed modes, zero timestamps and numeric ownership.
+The archive uses sorted regular files with fixed modes, zero timestamps
+and numeric ownership. The packager reads back the staged archive and
+compares each member with the build inventory before creating the final
+name. Use a private output filesystem with hard link support. If packaging
+fails, retry with a new output directory. Existing archives are preserved.
 No executable is rewritten after linking. The independently recorded
 commit and parents belong in the review handoff. BUILD.json uses the
 tree ID so equivalent merge commits can reproduce identical bytes.
