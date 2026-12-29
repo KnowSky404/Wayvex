@@ -15,6 +15,7 @@ SOURCES = ("Cargo.toml", "Cargo.lock", "proxy/Cargo.toml", "proxy/Cargo.lock",
            "LICENSE", "rust-toolchain.toml")
 GUIDES = {"README.md": "proxy/ALPHA.md", "PROXY.md": "proxy/README.md",
           "DEPENDENCIES.md": "proxy/DEPENDENCIES.md", "LICENSE": "LICENSE"}
+RUST = ("src/main.rs", "src/lib.rs", "proxy/src/main.rs", "proxy/src/http/request.rs")
 
 
 class AlphaRecord(unittest.TestCase):
@@ -27,9 +28,10 @@ class AlphaRecord(unittest.TestCase):
         self.lock.write_text("version = 4\n" + LOCAL)
         (self.root / "proxy/Cargo.toml").write_text(MANIFEST.replace("wayvex", "wayvex-proxy"))
         (self.root / "proxy/Cargo.lock").write_text(LOCAL + LOCAL.replace("wayvex", "wayvex-proxy"))
-        for source in GUIDES.values():
+        for source in (*GUIDES.values(), *RUST):
+            (self.root / source).parent.mkdir(parents=True, exist_ok=True)
             (self.root / source).write_text(f"fixture {source}\n")
-        self.git("add", *SOURCES, *GUIDES.values())
+        self.git("add", *SOURCES, *GUIDES.values(), *RUST)
         self.git("commit", "-m", "synthetic Alpha inputs")
         self.commit = self.git("rev-parse", "HEAD")
         self.package = self.root / "PRIVATE"
@@ -130,6 +132,67 @@ class AlphaRecord(unittest.TestCase):
                 path.write_bytes(original + b"PRIVATE")
                 self.check()
                 path.write_bytes(original)
+
+    def second_build(self):
+        output = self.root / "PRIVATE-output"
+        for source in RUST:
+            path = self.package / "source" / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((self.root / source).read_bytes())
+        for directory, role, inputs in (
+            ("target", "wayvex", ("proxy/src/main.rs", "proxy/src/http/request.rs",
+                                  "proxy/src/../../src/main.rs")),
+            ("offline", "offline/wayvex", ("src/main.rs", "src/lib.rs")),
+        ):
+            binary = output / directory / "release/wayvex"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes((self.package / role).read_bytes())
+            binary.chmod(0o700)
+            paths = " ".join(str(self.root / name) for name in inputs)
+            binary.with_suffix(".d").write_text(f"{binary}: {paths}\n")
+        return self.package, self.commit, "--build", self.root, output
+
+    def test_second_build_requires_exact_committed_source_union(self):
+        args = self.second_build()
+        source = self.package / "source"
+        nested = source / "proxy/src/http/request.rs"
+        (self.root / "proxy/src/http/request.rs").write_bytes(b"PRIVATE")
+        self.check(*args, status=0)
+        extra = source / "src/PRIVATE.rs"
+        extra.write_bytes(b"extra")
+        self.check(*args)
+        extra.unlink()
+        saved = nested.rename(self.root / "saved")
+        self.check(*args)
+        nested.symlink_to(saved)
+        self.check(*args)
+        nested.unlink()
+        nested.write_bytes(b"PRIVATE")
+        self.check(*args)
+
+    def test_second_build_binds_each_binary_and_dep_info_to_its_role(self):
+        args = self.second_build()
+        self.check(*args[:-1], status=2)
+        # The proxy also names this file, so the union alone cannot detect its omission.
+        dep = args[-1] / "offline/release/wayvex.d"
+        data = dep.read_text()
+        dep.write_text(data.replace(f"{self.root}/src/main.rs ", ""))
+        self.check(*args)
+        dep.write_text(data)
+        for directory in ("offline", "target"):
+            with self.subTest(directory=directory):
+                binary = args[-1] / directory / "release/wayvex"
+                original = binary.read_bytes()
+                binary.write_bytes(original[:-1] + b"!")
+                self.check(*args)
+                binary.write_bytes(original)
+                dep = binary.with_suffix(".d")
+                data = dep.read_text()
+                dep.write_text(data.replace(f"{binary}:", "PRIVATE:"))
+                self.check(*args)
+                dep.unlink()
+                self.check(*args)
+                dep.write_text(data)
 
 
 if __name__ == "__main__":
