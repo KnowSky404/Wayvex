@@ -179,6 +179,8 @@ pub(super) fn parse(input: &str) -> Result<Body<'_>, ErrorKind> {
     let mut header = None;
     let mut rows = Vec::new();
     let mut budget = Budget::default();
+    // Rows borrow the input, so one token buffer can serve every declaration.
+    let mut fields = Vec::new();
     for (index, line) in input.lines().enumerate() {
         if !line.bytes().all(|b| matches!(b, b' '..=b'~' | b'\t')) {
             return Err(InvalidSyntax);
@@ -206,7 +208,8 @@ pub(super) fn parse(input: &str) -> Result<Body<'_>, ErrorKind> {
         // The longest form has four prefix tokens and MAX_MEMBERS members.
         // One extra token guarantees rejection by arity or budget, preserving
         // the same error precedence without buffering an entire malformed line.
-        let fields: Vec<_> = tokens.take(4 + MAX_MEMBERS + 1).collect();
+        fields.clear();
+        fields.extend(tokens.take(4 + MAX_MEMBERS + 1));
         let item = budget.declaration(&fields)?;
         rows.push(Row {
             line: NonZeroUsize::new(index + 1).unwrap(),
