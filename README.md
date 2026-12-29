@@ -217,12 +217,36 @@ Reuse that view with `snapshot.explain(&target)` for each
 alone does not validate references or the default. Configuration errors
 are redacted by default. Use public IDs and bound lazy trace consumption.
 
-Use [Alpha.6 health replay](docs/specs/alpha6-health.md) to compare decisions
-for one target over time, including outages and recovery. The Rust API
-accepts up to 64 synthetic frames without probing or retrying connections.
-
 See the [tested example](src/lib.rs) and [phase 2 contract](docs/specs/offline-core.md).
 The fixture parser and request codec remain private test modules.
+
+### Replay an outage
+
+Use [health replay](docs/specs/alpha6-health.md) to compare three v2
+strategies on the same observations. Run the [example](examples/replay.rs)
+from the source root. It makes no connections or live probes.
+
+```sh
+cargo run --quiet --frozen --example replay
+```
+
+```text
+time  first                 explicit a            latency
+15    route a               route a               route b
+16    route b               unavailable (stale)   route b
+17    unavailable (down)    unavailable (down)    unavailable (no-eligible-latency)
+18    route a               route a               route a
+```
+
+At second 15, the sample for `a` is exactly five seconds old and still
+valid. The latency strategy prefers `b` (5 ms versus 20 ms). A second
+later, `a` is stale. The `first` strategy switches to `b`. The explicit
+selection stays pinned to `a` and reports the failure.
+
+Each frame replaces all samples. At second 17, `a` is down and `b` is
+omitted. No strategy falls through to the reject default. At second 18
+both recover with equal latency, so declaration order breaks the tie.
+The Rust API accepts up to 64 frames.
 
 ### Replace an offline configuration
 
