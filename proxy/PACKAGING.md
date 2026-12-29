@@ -79,8 +79,31 @@ tree ID so equivalent merge commits can reproduce identical bytes.
 
 ## Verify and exercise
 
-Check the package inventory before extraction. Reject unexpected paths,
-links, duplicates, test data, configuration, credentials and build caches.
+Set `ARCHIVE_SHA256` to the lowercase SHA-256 recorded separately for the
+reviewed build. Keep the files unchanged in a private directory with one
+writer. Use regular files with one link and absolute paths without symlinks
+or `..` components. Run the archive check from the trusted repository root
+before extraction.
+
+```sh
+set -eu
+python3 -B scripts/test_check_archive.py
+python3 -B scripts/check_archive.py "$work/first-out/$name.tar.gz" "${ARCHIVE_SHA256:?}"
+```
+
+The checker reads at most 4 MiB plus one byte and verifies the digest before
+decompressing a single gzip stream (16 MiB expanded limit). It compares
+the sorted USTAR headers, file modes, padding and internal SHA256SUMS with
+the [reviewed Alpha.4 inventory](../scripts/alpha4-files.txt) and file bytes.
+The inventory lists every payload path except SHA256SUMS itself. Review
+changes against the committed sources, Cargo build inputs and original
+notices. Never regenerate it solely from the archive under test.
+
+The check neither extracts files nor authenticates the publisher. Stop on
+mismatch (exit 1) or incorrect usage (exit 2). Preserve the inputs and compare
+with a fresh independent build. Review the contents for unexpected test data,
+configuration, credentials and build caches before proceeding.
+
 In a fresh private directory unpack only the verified local archive.
 Pass both checkers a package directory without symlinks or `..` components.
 If a parent component is reported (exit 1), use the full trusted path
