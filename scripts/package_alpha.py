@@ -157,9 +157,11 @@ def verify_archive(output, name, files):
                     and entry.mode == (0o755 if path in BINARIES else 0o644)
                     and entry.uid == entry.gid == entry.mtime == 0
                     and bundle.extractfile(entry).read() == data, "archive member mismatch")
-        require(bundle.next() is None, "unexpected archive member")
-        # Tar stops at the first zero block. Finish gzip to check its trailer.
-        require(not stream.read().strip(b"\0"), "unexpected archive data")
+        # TarFile.next() treats malformed final headers as EOF. Check both
+        # end blocks and all remaining padding, reading through the gzip CRC.
+        stream.seek(bundle.offset)
+        tail = stream.read()
+        require(len(tail) >= 2 * tarfile.BLOCKSIZE and not any(tail), "invalid archive end")
 
 
 def main():

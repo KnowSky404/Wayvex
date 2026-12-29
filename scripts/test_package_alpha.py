@@ -1,6 +1,7 @@
 """Local package guards. Never invoke Cargo or open network sockets."""
 
 import contextlib
+import gzip
 import hashlib
 import io
 import tarfile
@@ -86,15 +87,24 @@ class Alpha(unittest.TestCase):
         self.assert_unpublished({"wayvex": b"new"}, FileExistsError)
         self.assertEqual(output.read_bytes(), b"original")
 
-    def test_missing_gzip_trailer_blocks_publication(self):
+    def test_damaged_archive_end_blocks_publication(self):
         write = package.write_archive
 
-        def truncate(output, name, files):
+        def damage(output, name, files):
             write(output, name, files)
-            output.write_bytes(output.read_bytes()[:-8])
+            if fault == "gzip":
+                output.write_bytes(output.read_bytes()[:-8])
+                return
+            data = gzip.decompress(output.read_bytes())
+            with tarfile.open(fileobj=io.BytesIO(data)) as bundle:
+                bundle.getmembers()
+                end = bundle.offset
+            damaged = data[:end] if fault == "missing" else data[:end] + b"!" + data[end+1:]
+            output.write_bytes(gzip.compress(damaged))
 
-        with patch.object(package, "write_archive", truncate):
-            self.assert_unpublished({"wayvex": b"binary"}, EOFError)
+        for fault in ("gzip", "missing", "corrupt"):
+            with self.subTest(fault=fault), patch.object(package, "write_archive", damage):
+                self.assert_unpublished({"wayvex": b"binary"}, EOFError if fault == "gzip" else ValueError)
 
     def test_equal_size_corruption_blocks_publication(self):
         add = tarfile.TarFile.addfile
