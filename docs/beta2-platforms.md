@@ -43,8 +43,8 @@ The first command uses only synthetic files. It verifies that incomplete
 slots, damaged archives, modified rollback binaries, unsafe links and
 failed replacement leave the current installation intact. The second is
 opt-in and runs actual binaries on owned loopback. It verifies a private
-copy before extraction, checks the internal SHA256SUMS and checks both
-executable versions before switching.
+copy before extraction, rejects malformed lines and mismatches in the
+internal SHA256SUMS and checks both executable versions before switching.
 Only the two reviewed archive digests are accepted.
 
 ## B2 · lifecycle

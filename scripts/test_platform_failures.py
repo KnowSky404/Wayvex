@@ -1,12 +1,13 @@
-"""Offline Beta.2 install guards using disposable files, never running a binary."""
+"""Offline Beta.2 install guards using disposable files, never running Wayvex."""
 
 import hashlib
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_platform_install import activate, install, verify
+from test_platform_install import activate, install, verify, verify_contents
 
 
 BINARIES = ("wayvex", "offline/wayvex")
@@ -64,6 +65,19 @@ class PlatformGuards(unittest.TestCase):
                     for name in BINARIES
                 ))
                 self.reject_switch("alpha3")
+
+    def test_bad_checksum_line_fails_even_with_a_valid_entry(self):
+        self.activate("alpha3")
+        candidate = self.root / "alpha4"
+        manifest = candidate / "SHA256SUMS"
+        valid = "".join(f"{digest}  {name}\n" for name, digest in self.installed["alpha4"].items())
+        manifest.write_text(valid)
+        verify_contents(candidate)
+        manifest.write_text(valid + "malformed\n")
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            verify_contents(candidate)
+        self.assertEqual(failure.exception.returncode, 1)
+        self.assert_current("alpha3")
 
     def test_archive_digest_must_match_all_bytes(self):
         archive = self.root / "candidate.tar.gz"

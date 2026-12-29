@@ -42,14 +42,18 @@ sha256sum "$a4.tar.gz" "$a3.tar.gz"
 
 Compare both digests with the trusted values before extracting anything.
 A checksum bundled with an unsigned archive cannot authenticate its source.
-After both match, run each line separately. Require all internal checks to
+After both match, run this block. Require all internal checks to
 pass and versions `0.2.0-alpha.4` and `0.2.0-alpha.3`, in that order.
 
 ```sh
-tar -xzf "$a4.tar.gz" && (cd "$a4" && sha256sum --check --quiet SHA256SUMS) && echo "Alpha.4 verified"
-tar -xzf "$a3.tar.gz" && (cd "$a3" && sha256sum --check --quiet SHA256SUMS) && echo "Alpha.3 verified"
-"$a4/wayvex" --version
-"$a3/wayvex" --version
+(
+  for build in "$a4" "$a3"
+  do
+    tar -xzf "$build.tar.gz" || exit 1
+    (cd "$build" && sha256sum --check --strict --quiet SHA256SUMS) || exit 1
+  done
+  "$a4/wayvex" --version && "$a3/wayvex" --version
+)
 ```
 
 ## 2. Start the fixtures and proxy
