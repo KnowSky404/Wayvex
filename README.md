@@ -22,7 +22,9 @@ in an isolated, trusted test environment.
 Read the [security policy](SECURITY.md) before reporting a concern.
 
 The [Alpha.2 preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2) is for isolated Linux
-x86-64 GNU testing. The [Alpha.1 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
+x86-64 GNU testing. Follow the [Alpha.2 guide](https://github.com/KnowSky404/Wayvex/blob/v0.2.0-alpha.2/proxy/ALPHA.md)
+for that archive. Its proxy supports `serve` but lacks `check`, `inspect`
+and the Alpha.4 control signals. The [Alpha.1 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
 requires a configuration without DNS grants. [Build and verification instructions](proxy/PACKAGING.md)
 cover both the opt-in proxy and the default offline CLI.
 On Debian 12, the published Alpha.2 proxy requires a newer glibc.
@@ -43,7 +45,7 @@ python3 -B scripts/test_first_use.py --smoke /absolute/path/to/wayvex
 
 The Alpha.4 candidate adds [live replacement and redacted counters](proxy/README.md#live-configuration-and-counters)
 to the optional Linux proxy. It retains the Alpha.3 [offline proxy checks](docs/specs/alpha3-check.md)
-and [decision diagnostics](docs/specs/alpha3-inspect.md) to the opt-in build.
+and [decision diagnostics](docs/specs/alpha3-inspect.md).
 See the [candidate guide](proxy/ALPHA.md) and [product roadmap](docs/roadmap.md).
 The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps the proxy limited to owned loopback on a trusted, isolated host.
 
