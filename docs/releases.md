@@ -13,6 +13,11 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
+## Distribution status
+
+See [signature verification and maintenance](distribution.md) for the
+proposed signed archive procedure and current preview support limits.
+
 ## Beta.2 platform verification
 
 See the [tested platform matrix](beta2-platforms.md) for private archive
