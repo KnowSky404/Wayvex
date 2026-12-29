@@ -65,12 +65,20 @@ pub(crate) fn diagnose(declarations: &[Declaration<'_>], coverage: &[Coverage]) 
         }
     }
 
-    let mut roots = Vec::new();
+    let mut incoming = vec![0usize; declarations.len()];
+    let mut reached = vec![false; declarations.len()];
+    let mut defaults = 0;
+    let mut empty_group = false;
     for declaration in declarations {
         let (references, root) = match &declaration.kind {
             Kind::Candidate { .. } => continue,
-            Kind::Group { members, .. } => (*members, false),
-            Kind::Rule { group, .. } | Kind::Default { group } => {
+            Kind::Group { members, .. } => {
+                empty_group |= members.is_empty();
+                (*members, false)
+            }
+            Kind::Rule { group, .. } => (std::slice::from_ref(group), true),
+            Kind::Default { group } => {
+                defaults += 1;
                 (std::slice::from_ref(group), true)
             }
         };
@@ -79,34 +87,28 @@ pub(crate) fn diagnose(declarations: &[Declaration<'_>], coverage: &[Coverage]) 
             if ambiguous.contains(id) {
                 continue;
             }
-            let target = ids.get(id).copied();
-            match (root, target.map(|i| declarations[i].kind)) {
-                (true, Some(Kind::Group { .. })) => roots.push(id),
-                (false, Some(Kind::Group { .. } | Kind::Candidate { .. })) => {}
+            let target = ids.get(id).map(|&i| (i, declarations[i].kind));
+            match (root, target) {
+                (true, Some((i, Kind::Group { .. }))) => reached[i] = true,
+                (false, Some((i, Kind::Group { .. } | Kind::Candidate { .. }))) => incoming[i] += 1,
                 _ => findings.push(Finding {
                     severity: Severity::Error,
                     code: "invalid_reference",
                     line: declaration.line,
                     field: if root { "group" } else { "member" },
-                    related_line: target.map(|i| declarations[i].line),
+                    related_line: target.map(|(i, _)| declarations[i].line),
                 }),
             }
         }
     }
 
-    if findings.is_empty() && supports_warnings(declarations, &ids) {
-        let mut reached = BTreeSet::new();
-        while let Some(id) = roots.pop() {
-            if let Kind::Group { members, .. } = declarations[ids[id]].kind
-                && reached.insert(id)
-            {
-                roots.extend(members.iter().copied());
-            }
-        }
-        for declaration in declarations {
-            if let Kind::Group { id, .. } = declaration.kind
-                && !reached.contains(id)
-            {
+    if findings.is_empty()
+        && defaults == 1
+        && !empty_group
+        && propagate_reachability(declarations, &ids, &mut incoming, &mut reached)
+    {
+        for (declaration, reached) in declarations.iter().zip(reached) {
+            if matches!(declaration.kind, Kind::Group { .. }) && !reached {
                 findings.push(Finding {
                     severity: Severity::Warning,
                     code: "unreachable_group",
@@ -123,30 +125,14 @@ pub(crate) fn diagnose(declarations: &[Declaration<'_>], coverage: &[Coverage]) 
     findings
 }
 
-// References have already resolved unambiguously. Require one default and
-// nonempty, acyclic groups before relying on the graph for either warning.
-// Remove incoming membership edges iteratively, including in unused groups.
-fn supports_warnings(declarations: &[Declaration<'_>], ids: &BTreeMap<&str, usize>) -> bool {
-    let mut incoming = vec![0usize; declarations.len()];
-    let mut defaults = 0;
-    for declaration in declarations {
-        match declaration.kind {
-            Kind::Default { .. } => defaults += 1,
-            Kind::Group { members, .. } => {
-                if members.is_empty() {
-                    return false;
-                }
-                for member in members {
-                    incoming[ids[member]] += 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    if defaults != 1 {
-        return false;
-    }
-
+// Visit every group, including unused ones, so any cycle suppresses warnings.
+// A child is ready only after all parents have contributed their reachability.
+fn propagate_reachability(
+    declarations: &[Declaration<'_>],
+    ids: &BTreeMap<&str, usize>,
+    incoming: &mut [usize],
+    reached: &mut [bool],
+) -> bool {
     let mut ready: Vec<_> = (0..declarations.len())
         .filter(|&i| incoming[i] == 0)
         .collect();
@@ -154,6 +140,7 @@ fn supports_warnings(declarations: &[Declaration<'_>], ids: &BTreeMap<&str, usiz
         if let Kind::Group { members, .. } = declarations[index].kind {
             for member in members {
                 let child = ids[member];
+                reached[child] |= reached[index];
                 incoming[child] -= 1;
                 if incoming[child] == 0 {
                     ready.push(child);
@@ -161,7 +148,7 @@ fn supports_warnings(declarations: &[Declaration<'_>], ids: &BTreeMap<&str, usiz
             }
         }
     }
-    incoming.into_iter().all(|count| count == 0)
+    incoming.iter().all(|&count| count == 0)
 }
 
 /// Merge proven shadowing into the findings for this validated declaration list.
@@ -316,6 +303,24 @@ mod tests {
                 finding(Warning, "unreachable_group", 10, "id", None),
                 finding(Warning, "unreachable_group", 11, "id", None),
             ]
+        );
+    }
+
+    #[test]
+    fn unused_parents_do_not_cancel_a_root_or_a_reachable_sibling() {
+        let declarations = [
+            group(1, "unused", &["entry", "shared"]),
+            group(2, "entry", &["shared"]),
+            group(3, "shared", &["inner"]),
+            group(4, "inner", &["leaf"]),
+            group(5, "live", &["shared"]),
+            at(6, Candidate { id: "leaf" }),
+            rule(7, "r", "live"),
+            at(8, Default { group: "entry" }),
+        ];
+        assert_eq!(
+            diagnose(&declarations, &[]),
+            [finding(Warning, "unreachable_group", 1, "id", None)]
         );
     }
 
