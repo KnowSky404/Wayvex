@@ -364,17 +364,22 @@ async fn serve_on(
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
-    if args.next().as_deref() != Some("serve".as_ref()) {
+    let command = args.next();
+    let Some(command @ ("serve" | "check")) = command.as_ref().and_then(|arg| arg.to_str()) else {
         return offline::main();
-    }
+    };
     let (Some(file), None) = (args.next(), args.next()) else {
-        eprintln!("Usage: wayvex serve FILE");
+        eprintln!("Usage: wayvex {command} FILE");
         return ExitCode::from(2);
     };
     let Some(config) = Config::load(Path::new(&file)) else {
         eprintln!("invalid proxy configuration");
         return ExitCode::from(3);
     };
+    if command == "check" {
+        println!("valid proxy configuration");
+        return ExitCode::SUCCESS;
+    }
     match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

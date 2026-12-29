@@ -16,8 +16,14 @@ an empty registry cache. Use separate target directories for the two binaries.
 ```sh
 cargo fetch --locked --manifest-path proxy/Cargo.toml
 cargo build --frozen --manifest-path proxy/Cargo.toml --target-dir proxy/target
-proxy/target/debug/wayvex serve proxy.conf
+proxy/target/debug/wayvex check proxy.conf && proxy/target/debug/wayvex serve proxy.conf
 ```
+
+The development build adds [check FILE](../docs/specs/alpha3-check.md).
+It reads the same trusted files as `serve` without opening sockets. Exit 0
+means the configuration loaded, even if policy denies every target. Exit 2
+indicates incorrect usage and 3 indicates a load failure. Startup reads the
+files again. Published Alpha.1 and Alpha.2 binaries lack this command.
 
 Example proxy.conf for an owned test server on 127.0.0.1 port 18080
 
