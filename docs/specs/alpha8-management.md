@@ -3,7 +3,8 @@
 Revision 1.0 · C2/R2 · base `ae7e935` · [WVX-012](https://github.com/KnowSky404/Wayvex/issues/73)
 
 An embedding client can preview a replacement, publish it and restore
-the previous policy once. See the [tested example](../../src/management.rs).
+the previous policy once. See the [API example](../../src/management.rs)
+and [runnable migration rehearsal](../../examples/migrate.rs).
 The scope is offline Rust policy evaluation. No administrative socket,
 proxy signals, file access, credentials or protocol changes.
 
