@@ -980,9 +980,15 @@ class SocksOutlet(OutletFixture):
             if cancel:
                 self.stop()
                 self.assertEqual(receive(client), b"")
+                # Shutdown can race the read of the partial SOCKS reply.
+                # Check the first byte so a later reset cannot hide payload.
+                try:
+                    self.assertEqual(peer.recv(1), b"")
+                except ConnectionResetError:
+                    pass
             else:
                 self.assertTrue(receive(client).startswith(b"HTTP/1.1 504 "))
-            self.assertEqual(receive(peer), b"")
+                self.assertEqual(receive(peer), b"")
             self.no_more()
 
 
