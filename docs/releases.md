@@ -271,6 +271,42 @@ verify the delivered version and rerun CLI acceptance. On failure halt
 rollout, restore the prior compatible build or prepare a higher corrective
 version. Preserve published bytes and report the outcome.
 
+### Test the packaged CLI
+
+Run the same offline suites against both delivered executables. Start at
+the matching verified source revision with its pinned Rust toolchain and
+Python 3.11+. Set `PACKAGE` to the path of the trusted, verified
+extracted directory. Use a private executable temporary filesystem.
+
+```sh
+python3 -B - "${PACKAGE:?}" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+package = Path(sys.argv[1]).resolve(strict=True)
+version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+with tempfile.TemporaryDirectory() as out:
+    runner = Path(out) / "runner"
+    for role in ("wayvex", "offline/wayvex"):
+        print(role, flush=True)
+        env = dict(os.environ, CARGO_BIN_EXE_wayvex=str(package / role),
+                   CARGO_PKG_VERSION=version, CARGO_TARGET_TMPDIR=out)
+        for suite in ("cli", "cli_policy", "cli_trace"):
+            subprocess.run(["rustc", "--edition=2024", "--test", f"tests/{suite}.rs",
+                            "-o", runner], env=env, check=True)
+            subprocess.run([runner], check=True)
+PY
+```
+
+Only the test runners are compiled. Each embeds the executable path so
+tests that change directories still use the selected binary. Require all
+six runs to pass (30 tests per executable at the RC baseline). Keep the
+[proxy acceptance](../proxy/ACCEPTANCE.md) separate.
+
 ### Optional local build evidence
 
 From the root of a trusted, quiescent Linux checkout, after a frozen build,
