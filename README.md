@@ -31,7 +31,10 @@ and test both executables before switching.
 
 To [try a verified proxy build](docs/releases.md#automated-first-use) on an
 isolated Linux host with Python 3.11+, run this from the repository root.
-It uses temporary files and private loopback peers. HTTP 403 confirms the
+Use `wayvex` at the package root or `proxy/target/debug/wayvex` after the
+[proxy build](proxy/README.md#build-and-run). The default Cargo build produces
+the offline CLI at `target/debug/wayvex`. Both report the same version.
+The trial uses temporary files and private loopback peers. HTTP 403 confirms the
 test policy blocked the second request.
 
 ```sh
