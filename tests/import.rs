@@ -328,6 +328,7 @@ fn graph_validation_covers_unused_nodes_and_unselected_edges() {
     for body in [
         "default g",
         "group x first a a",
+        "group x first y a y\ngroup y first a",
         "group x explicit a a a",
         "group x explicit a g",
         "group x latency a",
