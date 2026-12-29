@@ -25,6 +25,11 @@ means the configuration loaded, even if policy denies every target. Exit 2
 indicates incorrect usage and 3 indicates a load failure. Startup reads the
 files again. Published Alpha.1 and Alpha.2 binaries lack this command.
 
+For per-grant decisions and redacted error categories, run
+[`wayvex inspect proxy.conf`](../docs/specs/alpha3-inspect.md) with the
+development proxy build. This command uses the startup configuration loader
+without listening, resolving names or connecting.
+
 Example proxy.conf for an owned test server on 127.0.0.1 port 18080
 
 ```text

@@ -97,17 +97,11 @@ async fn establish(
             Exchange::Tunnel(Vec::new()),
         ),
     };
-    let Some(plan) = config.routes.get(&requested).filter(|plan| {
-        // Only explicit DNS grants extend Direct HTTP to named targets.
-        !matches!(
-            (protocol, &requested, plan.fixed()),
-            (
-                Protocol::Http(_),
-                Destination::Name(..),
-                Some(Route::Direct(_))
-            )
-        )
-    }) else {
+    let Some(plan) = config
+        .routes
+        .get(&requested)
+        .filter(|plan| plan.permits(&requested, matches!(protocol, Protocol::Http(_))))
+    else {
         return Err(match protocol {
             Protocol::Http(_) => http::Error::Forbidden.response().into_bytes(),
             Protocol::Socks(_) => socks::failure(2),
@@ -365,13 +359,27 @@ async fn serve_on(
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let command = args.next();
-    let Some(command @ ("serve" | "check")) = command.as_ref().and_then(|arg| arg.to_str()) else {
+    let Some(command @ ("serve" | "check" | "inspect")) =
+        command.as_ref().and_then(|arg| arg.to_str())
+    else {
         return offline::main();
     };
     let (Some(file), None) = (args.next(), args.next()) else {
         eprintln!("Usage: wayvex {command} FILE");
         return ExitCode::from(2);
     };
+    if command == "inspect" {
+        return match Config::inspect(Path::new(&file)) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(category) => {
+                eprintln!("invalid proxy configuration: {category}");
+                ExitCode::from(3)
+            }
+        };
+    }
     let Some(config) = Config::load(Path::new(&file)) else {
         eprintln!("invalid proxy configuration");
         return ExitCode::from(3);

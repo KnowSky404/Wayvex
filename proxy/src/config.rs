@@ -1,3 +1,5 @@
+mod inspect;
+
 use crate::{
     auth::{Basic, Password},
     dns, tls,
@@ -59,6 +61,10 @@ impl fmt::Display for Destination {
 }
 
 impl Destination {
+    fn http_name(host: &str) -> bool {
+        host.to_ascii_lowercase().ends_with(".test")
+    }
+
     // A bare synthetic name delegates resolution to an owned upstream fixture.
     // A local pin is a separate grant and must never be exported as a name.
     pub fn authority(value: &str) -> Option<Self> {
@@ -66,7 +72,7 @@ impl Destination {
             return Some(Self::Address(addr));
         }
         let (host, digits) = value.rsplit_once(':')?;
-        if !host.to_ascii_lowercase().ends_with(".test") {
+        if !Self::http_name(host) {
             return None;
         }
         Self::name(host, port(digits)?)
@@ -120,6 +126,14 @@ pub enum RoutePlan {
 }
 
 impl RoutePlan {
+    // Only explicit DNS grants extend Direct HTTP to named targets.
+    pub fn permits(&self, requested: &Destination, http: bool) -> bool {
+        !matches!(
+            (http, requested, self.fixed()),
+            (true, Destination::Name(..), Some(Route::Direct(_)))
+        )
+    }
+
     pub fn fixed(&self) -> Option<Route> {
         match self {
             Self::Fixed(route) => Some(*route),
@@ -284,44 +298,47 @@ impl Allowed {
     }
 }
 
-fn parse_allow(entry: &str, resolver: Option<dns::Resolver>) -> Option<(Destination, Allowed)> {
+fn parse_allow(
+    entry: &str,
+    resolver: Option<dns::Resolver>,
+) -> Result<(Destination, Allowed), &'static str> {
     let Some((name, pin)) = entry.split_once(' ') else {
-        let target = Destination::authority(entry)?;
+        let target = Destination::authority(entry).ok_or("grant")?;
         let endpoint = match &target {
             Destination::Address(addr) if addr.ip().is_loopback() => Some(*addr),
-            Destination::Address(_) => return None,
+            Destination::Address(_) => return Err("grant"),
             Destination::Name(..) => None,
         };
-        return Some((target, Allowed::Fixed(endpoint)));
+        return Ok((target, Allowed::Fixed(endpoint)));
     };
-    let (host, digits) = name.rsplit_once(':')?;
-    let port = port(digits)?;
-    let target = Destination::name(host, port)?;
+    let (host, digits) = name.rsplit_once(':').ok_or("grant")?;
+    let port = port(digits).ok_or("grant")?;
+    let target = Destination::name(host, port).ok_or("grant")?;
     if let Some(spec) = pin.strip_prefix("dns ") {
-        let (kind, addresses) = spec.split_once(' ')?;
+        let (kind, addresses) = spec.split_once(' ').ok_or("grant")?;
         let family = match kind {
             "A" => dns::Family::A,
             "AAAA" => dns::Family::Aaaa,
-            _ => return None,
+            _ => return Err("grant"),
         };
         let ips = addresses
             .splitn(dns::MAX_ADDRESSES + 1, ' ')
             .map(str::parse::<IpAddr>)
             .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        let grant = dns::Grant::new(host, family, &ips)?;
-        let lookup = Box::new(dns::Lookup::new(grant, resolver?));
+            .map_err(|_| "grant")?;
+        let grant = dns::Grant::new(host, family, &ips).ok_or("grant")?;
+        let lookup = Box::new(dns::Lookup::new(grant, resolver.ok_or("resolver")?));
         let endpoints = ips
             .into_iter()
             .map(|ip| SocketAddr::new(ip, port))
             .collect();
-        return Some((target, Allowed::Resolve { lookup, endpoints }));
+        return Ok((target, Allowed::Resolve { lookup, endpoints }));
     }
-    let ip: IpAddr = pin.parse().ok()?;
+    let ip: IpAddr = pin.parse().map_err(|_| "grant")?;
     if !ip.is_loopback() {
-        return None;
+        return Err("grant");
     }
-    Some((target, Allowed::Fixed(Some(SocketAddr::new(ip, port)))))
+    Ok((target, Allowed::Fixed(Some(SocketAddr::new(ip, port)))))
 }
 
 enum Kind {
@@ -332,6 +349,7 @@ enum Kind {
 }
 
 struct Outlet {
+    ordinal: usize,
     kind: Kind,
     proxy: SocketAddr,
 }
@@ -383,6 +401,7 @@ fn parse_outlet<'a>(
     line: &'a str,
     base: &Path,
     profiles: &mut Profiles,
+    ordinal: usize,
 ) -> Option<(&'a str, Outlet)> {
     let (id, rest) = line.strip_prefix("outlet ")?.split_once(' ')?;
     let fields: Vec<_> = rest.split(' ').collect();
@@ -432,6 +451,7 @@ fn parse_outlet<'a>(
     Some((
         id,
         Outlet {
+            ordinal,
             kind,
             proxy: local(address)?,
         },
@@ -440,48 +460,57 @@ fn parse_outlet<'a>(
 
 impl Config {
     pub fn load(path: &Path) -> Option<Self> {
-        let text = read(path)?;
-        let base = path.parent()?;
-        Self::parse_in(&text, base, |file| read(&base.join(file)))
+        Self::load_with_report(path, None).ok()
+    }
+
+    fn load_with_report(path: &Path, report: Option<&mut String>) -> Result<Self, &'static str> {
+        let text = read(path).ok_or("input")?;
+        let base = path.parent().ok_or("input")?;
+        Self::parse_in(&text, base, |file| read(&base.join(file)), report)
     }
 
     #[cfg(test)]
     pub(super) fn parse(text: &str, policy: impl FnOnce(&str) -> Option<String>) -> Option<Self> {
-        Self::parse_in(text, Path::new("."), policy)
+        Self::parse_in(text, Path::new("."), policy, None).ok()
     }
 
     fn parse_in(
         text: &str,
         base: &Path,
         policy: impl FnOnce(&str) -> Option<String>,
-    ) -> Option<Self> {
+        mut report: Option<&mut String>,
+    ) -> Result<Self, &'static str> {
         let mut lines = text.lines();
-        if lines.next()? != "proxy 1" {
-            return None;
+        if lines.next() != Some("proxy 1") {
+            return Err("header");
         }
-        let fields: Vec<_> = lines.next()?.split(' ').collect();
+        let fields: Vec<_> = lines.next().ok_or("listener")?.split(' ').collect();
         let (fields, auth) = split_auth(&fields);
         let (listener, bind) = match fields {
             ["listen", "https", bind, args @ ..] => (
-                Listener::Https(tls::listener(base, args)?, basic(base, auth)?),
+                Listener::Https(
+                    tls::listener(base, args).ok_or("listener")?,
+                    basic(base, auth).ok_or("listener")?,
+                ),
                 bind,
             ),
             ["listen", "http", bind] if auth.is_empty() => (Listener::Http, bind),
-            ["listen", "socks5" | "socks5h", bind] => {
-                (Listener::Socks(password(base, auth)?), bind)
-            }
+            ["listen", "socks5" | "socks5h", bind] => (
+                Listener::Socks(password(base, auth).ok_or("listener")?),
+                bind,
+            ),
             ["listen", "mixed", bind] if auth.is_empty() => (Listener::Mixed, bind),
-            _ => return None,
+            _ => return Err("listener"),
         };
         let mut profiles = Profiles::default();
-        let listen = local(bind)?;
-        let selection = lines.next_back()?;
+        let listen = local(bind).ok_or("listener")?;
+        let selection = lines.next_back().ok_or("selection")?;
         let mut lines = lines.peekable();
         let peer = if let Some(value) = lines.peek().and_then(|line| line.strip_prefix("resolver "))
         {
-            let peer = local(value)?;
+            let peer = local(value).ok_or("resolver")?;
             if peer == listen {
-                return None;
+                return Err("resolver");
             }
             lines.next();
             Some(peer)
@@ -489,94 +518,118 @@ impl Config {
             None
         };
         let resolver = peer.and_then(dns::Resolver::new);
-        let mut grants = HashMap::new();
+        // Retain declaration order through compilation. At most 128 grants.
+        let mut grants = Vec::new();
         let mut outlets = HashMap::new();
         for line in lines {
+            if line == "allow" {
+                return Err("grant");
+            }
             if let Some(entry) = line.strip_prefix("allow ") {
                 if !outlets.is_empty() {
-                    return None;
+                    return Err("grant");
                 }
                 let (requested, grant) = parse_allow(entry, resolver)?;
                 if grant
                     .endpoints()
                     .iter()
                     .any(|&addr| addr == listen || Some(addr) == peer)
-                    || grants.insert(requested, grant).is_some()
-                    || grants.len() > 128
+                    || grants.len() >= 128
+                    || grants.iter().any(|(key, _)| key == &requested)
                 {
-                    return None;
+                    return Err("grant");
                 }
+                grants.push((requested, grant));
+            } else if line == "resolver" || line.starts_with("resolver ") {
+                return Err("resolver");
             } else {
-                let (id, outlet) = parse_outlet(line, base, &mut profiles)?;
+                let (id, outlet) =
+                    parse_outlet(line, base, &mut profiles, outlets.len() + 1).ok_or("outlet")?;
                 if outlet.proxy == listen
                     || Some(outlet.proxy) == peer
                     || grants
-                        .values()
-                        .any(|g| g.endpoints().contains(&outlet.proxy))
+                        .iter()
+                        .any(|(_, g)| g.endpoints().contains(&outlet.proxy))
                     || outlets.insert(id, outlet).is_some()
                 {
-                    return None;
+                    return Err("outlet");
                 }
             }
         }
-        if grants.is_empty()
-            || peer.is_some()
-                != grants
-                    .values()
-                    .any(|g| matches!(g, Allowed::Resolve { .. }))
+        if grants.is_empty() {
+            return Err("grant");
+        }
+        if peer.is_some()
+            != grants
+                .iter()
+                .any(|(_, g)| matches!(g, Allowed::Resolve { .. }))
         {
-            return None;
+            return Err("resolver");
         }
 
-        // Compile each allowed authority once, before binding. A missing Route
-        // mapping is a denial and cannot fall through to a different outlet.
-        let mut routes = HashMap::new();
-        if let Some(file) = selection.strip_prefix("policy ") {
+        if selection == "policy" {
+            return Err("policy");
+        }
+        let doc;
+        let (snapshot, default) = if let Some(file) = selection.strip_prefix("policy ") {
             if file.is_empty() || file.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                return None;
+                return Err("policy");
             }
-            let doc = Document::parse(&policy(file)?).ok()?;
-            let snapshot = doc.snapshot().ok()?;
-            for (requested, grant) in grants {
-                let decision = snapshot.explain(&requested.policy_target()?);
-                if matches!(requested, Destination::Name(..))
-                    && !grant.agrees(&snapshot, &decision)?
-                {
-                    continue;
-                }
-                let outlet = match decision.action() {
-                    Action::Direct => None,
-                    Action::Route => {
-                        let Some(outlet) = outlets.get(decision.candidate()) else {
-                            continue;
-                        };
-                        Some(outlet)
-                    }
-                    Action::Reject | Action::Unavailable => continue,
-                };
-                if let Some(plan) = grant.compile(&requested, outlet) {
-                    routes.insert(requested, plan);
-                }
-            }
+            doc = Document::parse(&policy(file).ok_or("policy")?).map_err(|_| "policy")?;
+            (Some(doc.snapshot().map_err(|_| "policy")?), None)
+        } else if selection == "default direct" {
+            (None, None)
         } else {
-            let outlet = if selection == "default direct" {
-                None
-            } else {
-                Some(outlets.get(selection.strip_prefix("default via ")?)?)
-            };
-            for (requested, grant) in grants {
-                if outlet.is_none()
-                    && matches!(listener, Listener::Http | Listener::Https(..))
-                    && matches!(requested, Destination::Name(..))
-                    && matches!(grant, Allowed::Fixed(_))
-                {
-                    return None;
+            let id = selection.strip_prefix("default via ").ok_or("selection")?;
+            (None, Some(outlets.get(id).ok_or("selection")?))
+        };
+
+        // Compile each allowed authority once. Report the very same decision
+        // that controls admission to the runtime route table.
+        let mut routes = HashMap::new();
+        for (index, (requested, grant)) in grants.into_iter().enumerate() {
+            let dns = matches!(grant, Allowed::Resolve { .. });
+            let selected = if let Some(snapshot) = &snapshot {
+                let decision = snapshot.explain(&requested.policy_target().ok_or("policy")?);
+                let agrees = !matches!(requested, Destination::Name(..))
+                    || grant.agrees(snapshot, &decision).ok_or("policy")?;
+                match decision.action() {
+                    Action::Reject => Err("deny-reject"),
+                    Action::Unavailable => Err("deny-unavailable"),
+                    _ if !agrees => Err("deny-disagreement"),
+                    Action::Direct => Ok(None),
+                    Action::Route => outlets
+                        .get(decision.candidate())
+                        .map(Some)
+                        .ok_or("deny-unmapped"),
                 }
-                let plan = grant.compile(&requested, outlet)?;
+            } else {
+                Ok(default)
+            };
+            let result = selected.and_then(|outlet| {
+                let plan = grant
+                    .compile(&requested, outlet)
+                    .ok_or("deny-incompatible")?;
+                Ok((plan, outlet.map(|o| o.ordinal)))
+            });
+            // Fixed defaults must be usable, whereas policy denials simply
+            // leave the authority out of the route table.
+            if snapshot.is_none() {
+                let (plan, _) = result.as_ref().map_err(|_| "selection")?;
+                if matches!(listener, Listener::Http | Listener::Https(..))
+                    && !plan.permits(&requested, true)
+                {
+                    return Err("selection");
+                }
+            }
+            if let Some(report) = report.as_deref_mut() {
+                inspect::record(report, index + 1, &listener, &requested, dns, &result);
+            }
+            if let Ok((plan, _)) = result {
                 routes.insert(requested, plan);
             }
         }
-        Some(Self {
+        Ok(Self {
             listener,
             listen,
             routes,
