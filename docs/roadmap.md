@@ -35,7 +35,7 @@ to expand network access, merge changes or publish releases.
 | Alpha.8 | [Manage policies from a local Rust client](specs/alpha8-management.md) | Test management access controls, versioned imports, migration and rollback. |
 | Beta.1 | [Measure recovery under load](beta1-baseline.md) and [observe first use](beta1-first-use.md) | Load and recovery measured. Owner waived [the human trial](https://github.com/KnowSky404/Wayvex/issues/81) for Beta.1 only (0/3 observed). |
 | Beta.2 | [Install and upgrade on tested Linux targets](beta2-platforms.md) | Publish results per platform for clean installation, upgrade and rollback. |
-| RC | Rely on stable interfaces | Freeze compatibility rules, resolve critical audit findings and rehearse recovery. |
+| RC | [Rely on stable interfaces](rc.md) | Freeze compatibility rules, resolve critical audit findings and rehearse recovery. |
 | 1.0 | Maintain supported installations | Verify signatures and upgrades, document security response, support periods and deprecation policy. |
 
 TUN and native clients have no scheduled delivery. The deferred
