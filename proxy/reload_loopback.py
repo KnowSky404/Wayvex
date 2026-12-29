@@ -14,7 +14,7 @@ from dns_loopback import response
 from auth_loopback import password
 
 
-class Reload(Fixture):
+class Controls(Fixture):
     def command(self, sig):
         self.process.send_signal(sig)
         self.assertTrue(select.select([self.process.stderr], [], [], 7)[0])
@@ -43,6 +43,8 @@ class Reload(Fixture):
             self.assertLess(time.monotonic(), until, counts)
             time.sleep(0.01)
 
+
+class Reload(Controls):
     def test_invalid_replacements_preserve_sessions_then_revoke_and_restore(self):
         self.start()
         saved = (self.root / "proxy.conf").read_text()

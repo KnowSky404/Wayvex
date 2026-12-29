@@ -183,3 +183,9 @@ python3 -B proxy/reload_loopback.py proxy/target/debug/wayvex
 
 Check for exactly one Rust test and all replacement cases. Repeat the
 Python suite with the extracted candidate. See the [contract](../docs/specs/alpha4-runtime.md).
+
+## Beta.1 controlled trials
+
+Run the [opt-in load and recovery procedure](../docs/beta1-baseline.md)
+separately from other suites. Treat the [first-use protocol](../docs/beta1-first-use.md)
+as a separate consent-based activity. Automated runs never count as human trials.
