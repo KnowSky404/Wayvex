@@ -83,6 +83,8 @@ mkdir "$work/check"
 tar -xzf "$work/first-out/$name.tar.gz" -C "$work/check"
 candidate="$work/check/$name"
 (cd "$candidate" && sha256sum -c SHA256SUMS)
+python3 -B scripts/test_check_alpha.py
+python3 -B scripts/check_alpha.py "$candidate" "${CANDIDATE:?}"
 cmp "$candidate/wayvex" "$work/first-out/target/release/wayvex"
 cmp "$candidate/offline/wayvex" "$work/first-out/offline/release/wayvex"
 version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate/BUILD.json")
@@ -90,8 +92,17 @@ python3 -B scripts/check_release.py --tag v0.2.0-alpha.4 --artifact-version "$ve
 python3 -B scripts/test_package_alpha.py
 ```
 
-Confirm the tree, binary names, ELF machine, dynamic dependencies, locks,
-AWS-LC static library hash and exact sources. Compare REGISTRY.json to the
+Run the record check from the trusted repository root with the independently
+reviewed full commit ID. It compares the recorded tree and version with that
+commit, including both packaged manifests and locks, the toolchain pin and
+license. It checks the target label, executable permissions, x86-64 ELF
+headers and the two distinct file digests against their recorded roles.
+It never executes package binaries. Stop on mismatch (exit 1) or incorrect
+usage (exit 2). A match establishes consistency only. It cannot authenticate
+the publisher or prove how the binaries were built.
+
+Confirm dynamic dependencies, the AWS-LC static library hash and all
+included Rust sources independently. Compare REGISTRY.json to the
 lock and actual Cargo build graph. Verify all referenced notices against
 the archives, including AWS-LC and fiat-crypto, Rust library notices and
 the MPL source offer. Record hashes and sizes outside the package.
