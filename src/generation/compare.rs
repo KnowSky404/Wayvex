@@ -173,8 +173,8 @@ pub fn compare(
     }
 
     let latency = left.version() == Version::V2 && right.version() == Version::V2;
-    let before = left.prepare()?;
-    let after = right.prepare()?;
+    let mut before = left.prepare()?;
+    let mut after = right.prepare()?;
     let mut changes = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         let samples = validate_samples(case, index, latency, |id| {
@@ -250,7 +250,7 @@ pub fn replay(
     }
     let input = generation.imported();
     check_budget(input.source_len(), 0, frames.iter().map(|f| f.observations)).map_err(Invalid)?;
-    let plan = input.prepare().map_err(Invalid)?;
+    let mut plan = input.prepare().map_err(Invalid)?;
     let latency = input.version() == Version::V2;
     let mut steps = Vec::with_capacity(frames.len());
     for (index, frame) in frames.iter().enumerate() {

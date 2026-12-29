@@ -237,17 +237,25 @@ fn resolve(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Topology, Err
     Ok(Topology { order, children })
 }
 
+#[derive(Default)]
+struct Buffers<'a> {
+    choices: Vec<Option<Choice>>,
+    inputs: Vec<strategy::Member<'a>>,
+}
+
 // Ordinary imports read file observations. A scenario supplies a complete
 // replacement, including missing entries, without mutating the parsed body.
-fn evaluate(
-    body: &Body<'_>,
+fn evaluate<'a>(
+    body: &Body<'a>,
     topology: &Topology,
     now: u64,
     scenario: Option<(&Plan, &super::scenario::Samples<'_>)>,
-) -> Result<Vec<Option<Choice>>, ErrorKind> {
-    let mut choices = vec![None; body.rows.len()];
-    // Reuse capacity within this evaluation, never across snapshots.
-    let mut inputs = Vec::new();
+    buffers: &mut Buffers<'a>,
+) -> Result<(), ErrorKind> {
+    let Buffers { choices, inputs } = buffers;
+    // Reuse only capacity. No choice from another frame can serve as a child.
+    choices.clear();
+    choices.resize(body.rows.len(), None);
     for &index in &topology.order {
         let choice = match &body.rows[index].item {
             Item::Candidate { id, value } => {
@@ -270,15 +278,15 @@ fn evaluate(
                 *mode,
                 members,
                 &topology.children[index],
-                &choices,
+                choices,
                 scenario.and_then(|(plan, _)| plan.choices[index].as_ref()),
-                &mut inputs,
+                inputs,
             )?,
             _ => return Err(InvalidGraph),
         };
         choices[index] = Some(choice);
     }
-    Ok(choices)
+    Ok(())
 }
 
 pub(super) struct Plan {
@@ -325,7 +333,9 @@ impl Plan {
         };
         let default = ids[group];
         let topology = resolve(&body, &ids).map_err(ImportError::new)?;
-        let choices = evaluate(&body, &topology, body.now, None).map_err(ImportError::new)?;
+        let mut buffers = Buffers::default();
+        evaluate(&body, &topology, body.now, None, &mut buffers).map_err(ImportError::new)?;
+        let choices = buffers.choices;
         if !choices[default].as_ref().is_some_and(Choice::available) {
             return Err(ImportError::new(InvalidGraph));
         }
@@ -384,6 +394,7 @@ pub(super) struct ScenarioPlan<'a> {
     body: Body<'a>,
     ids: BTreeMap<&'a str, usize>,
     topology: Topology,
+    buffers: Buffers<'a>,
 }
 
 impl<'a> ScenarioPlan<'a> {
@@ -403,6 +414,7 @@ impl<'a> ScenarioPlan<'a> {
             body,
             ids,
             topology,
+            buffers: Buffers::default(),
         })
     }
 
@@ -419,16 +431,23 @@ impl<'a> ScenarioPlan<'a> {
     }
 
     pub(super) fn explain(
-        &self,
+        &mut self,
         target: &Target,
         now: u64,
         samples: &super::scenario::Samples<'_>,
     ) -> Result<Option<Outcome<'_>>, ErrorKind> {
-        let choices = evaluate(&self.body, &self.topology, now, Some((self.plan, samples)))?;
+        evaluate(
+            &self.body,
+            &self.topology,
+            now,
+            Some((self.plan, samples)),
+            &mut self.buffers,
+        )?;
+        let choices = &self.buffers.choices;
         let fallback = choices[self.plan.default].as_ref().ok_or(InvalidGraph)?;
         Ok(fallback
             .available()
-            .then(|| self.plan.explain_with(target, &choices)))
+            .then(|| self.plan.explain_with(target, choices)))
     }
 }
 
