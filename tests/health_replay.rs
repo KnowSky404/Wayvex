@@ -67,6 +67,37 @@ fn equal_times_replace_all_samples_and_failures_never_retry_a_later_rule() {
 }
 
 #[test]
+fn alternating_replays_bind_the_current_target_and_reselect_the_winner() {
+    let hit = target();
+    let miss = Target::parse("host", "other.example").unwrap();
+    for (version, strategy) in [(1, ""), (2, "first ")] {
+        let g = generation(&format!(
+            "wayvex {version} 100 10
+candidate a route
+candidate stop reject
+candidate local direct
+group pool {strategy}a stop
+group safe {strategy}a local
+rule hit host test.example pool
+default safe"
+        ));
+        for (query, up, rule, group, winner) in [
+            (&hit, true, Some("hit"), "pool", "a"),
+            (&miss, false, None, "safe", "local"),
+            (&hit, false, Some("hit"), "pool", "stop"),
+            (&miss, true, None, "safe", "a"),
+        ] {
+            let steps = replay(&g, query, &[frame(100, &[sample("a", up, None)])]).unwrap();
+            let d = steps[0].decision.as_ref().unwrap();
+            assert_eq!(
+                (d.rule(), d.group(), d.candidate()),
+                (rule, group, Some(winner))
+            );
+        }
+    }
+}
+
+#[test]
 fn unusable_default_suppresses_even_a_healthy_match_then_recovers() {
     let source = V1.replace("local direct", "local route 100 up");
     let both = [sample("a", true, None), sample("local", true, None)];

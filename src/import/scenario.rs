@@ -1,10 +1,13 @@
 //! Private bridge from immutable imports to their native offline evaluators.
 
-use super::{Evaluation, EvaluationBuffers, Imported, Validated, View, plan::ScenarioPlan};
-use crate::Snapshot;
+use super::{
+    EvaluationBuffers, Imported, Outcome, Validated,
+    plan::{Rule, ScenarioPlan},
+};
 use crate::config::{Candidate, Graph, Health, Sample};
-use crate::generation::{CompareError, Observation, Scenario, Summary};
+use crate::generation::{CompareError, Observation, Summary};
 use crate::policy::{CaptureError, Policy};
+use crate::{Decision, Target, config};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
@@ -68,7 +71,7 @@ impl Imported {
     }
 }
 
-impl<'a> Prepared<'a> {
+impl Prepared<'_> {
     pub(crate) fn is_route(&self, id: &str) -> bool {
         match &self.0 {
             Engine::V1 { graph, .. } => matches!(graph.candidates.get(id), Some(Candidate::Route)),
@@ -76,30 +79,47 @@ impl<'a> Prepared<'a> {
         }
     }
 
+    pub(crate) fn for_target(&self, target: &Target) -> Query<'_> {
+        Query(match &self.0 {
+            Engine::V1 { graph, policy } => Selection::V1(policy, graph.first_match(&target.0)),
+            Engine::V2(plan) => Selection::V2(plan, plan.first_match(target)),
+        })
+    }
+}
+
+// Only the ordered match is independent of time and observations.
+enum Selection<'a> {
+    V1(&'a Policy<'a>, Option<&'a config::Rule>),
+    V2(&'a ScenarioPlan<'a>, Option<&'a Rule>),
+}
+
+pub(crate) struct Query<'a>(Selection<'a>);
+
+impl<'a> Query<'a> {
     pub(crate) fn explain(
         &self,
-        case: &Scenario<'_>,
+        now: u64,
         samples: &CaseSamples<'_>,
         index: usize,
         buffers: &mut EvaluationBuffers<'a>,
     ) -> Result<Summary, CompareError> {
         use CompareError::{InvalidPlan, UnusableDefault};
-        match &self.0 {
-            Engine::V1 { policy, .. } => {
+        match self.0 {
+            Selection::V1(policy, matched) => {
                 // A fresh runtime gives every case its own independent timeline.
                 let snapshot = policy
                     .runtime()
-                    .capture_checked(samples.health(), || case.now)
+                    .capture_checked(samples.health(), || now)
                     .map_err(|error| match error {
                         CaptureError::Invalid(_) => InvalidPlan,
                         CaptureError::UnusableDefault(_) => UnusableDefault(index),
                     })?;
-                let view = View(Evaluation::V1(Snapshot(snapshot)));
-                Ok(Summary::from_outcome(view.explain(case.target)))
+                let decision = Decision(snapshot.explain_match(matched));
+                Ok(Summary::from_outcome(Outcome::v1(decision)))
             }
-            Engine::V2(plan) => {
+            Selection::V2(plan, matched) => {
                 let result = plan
-                    .explain(case.target, case.now, &samples.observations, buffers)
+                    .explain(matched, now, &samples.observations, buffers)
                     .map_err(|_| InvalidPlan)?
                     .ok_or(UnusableDefault(index))?;
                 Ok(Summary::from_outcome(result))
@@ -110,33 +130,31 @@ impl<'a> Prepared<'a> {
 
 #[test]
 fn only_v1_materializes_health_and_borrows_it_again_in_the_same_case() {
-    let target = crate::Target::parse("host", "test.example").unwrap();
-    let case = Scenario {
-        target: &target,
-        now: 1,
-        observations: &[Observation {
-            route: "r",
-            at: 1,
-            up: true,
-            latency_ms: None,
-        }],
+    let target = Target::parse("host", "test.example").unwrap();
+    let sample = Observation {
+        route: "r",
+        at: 1,
+        up: true,
+        latency_ms: None,
     };
-    let samples = CaseSamples::new(BTreeMap::from([("r", &case.observations[0])]));
+    let samples = CaseSamples::new(BTreeMap::from([("r", &sample)]));
     let v2 = Imported::parse(b"wayvex 2 1 0\ncandidate r route 1 up\ngroup g first r\ndefault g")
         .unwrap();
     let mut buffers = EvaluationBuffers::default();
-    v2.prepare()
-        .unwrap()
-        .explain(&case, &samples, 0, &mut buffers)
+    let prepared = v2.prepare().unwrap();
+    prepared
+        .for_target(&target)
+        .explain(1, &samples, 0, &mut buffers)
         .unwrap();
     assert!(samples.v1.get().is_none());
 
     let v1 =
         Imported::parse(b"wayvex 1 1 0\ncandidate r route 1 up\ngroup g r\ndefault g").unwrap();
     let plan = v1.prepare().unwrap();
-    plan.explain(&case, &samples, 0, &mut buffers).unwrap();
+    let query = plan.for_target(&target);
+    query.explain(1, &samples, 0, &mut buffers).unwrap();
     let first = samples.v1.get().unwrap();
     assert_eq!(first.revision, 1);
-    plan.explain(&case, &samples, 0, &mut buffers).unwrap();
+    query.explain(1, &samples, 0, &mut buffers).unwrap();
     assert!(std::ptr::eq(first, samples.health()));
 }

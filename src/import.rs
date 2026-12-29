@@ -229,16 +229,7 @@ impl View<'_> {
     /// The returned outcome borrows the view, independently of the target.
     pub fn explain(&self, target: &Target) -> Outcome<'_> {
         match &self.0 {
-            Evaluation::V1(snapshot) => {
-                let decision = snapshot.explain(target);
-                Outcome {
-                    rule: decision.rule(),
-                    group: decision.group(),
-                    candidate: Some(decision.candidate()),
-                    action: decision.action(),
-                    reason: decision.reason(),
-                }
-            }
+            Evaluation::V1(snapshot) => Outcome::v1(snapshot.explain(target)),
             Evaluation::V2(plan) => plan.explain(target),
         }
     }
@@ -253,7 +244,17 @@ pub struct Outcome<'a> {
     reason: &'static str,
 }
 
-impl Outcome<'_> {
+impl<'a> Outcome<'a> {
+    fn v1(decision: crate::Decision<'a>) -> Self {
+        Self {
+            rule: decision.rule(),
+            group: decision.group(),
+            candidate: Some(decision.candidate()),
+            action: decision.action(),
+            reason: decision.reason(),
+        }
+    }
+
     pub fn rule(&self) -> Option<&str> {
         self.rule
     }

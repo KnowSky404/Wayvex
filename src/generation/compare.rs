@@ -124,21 +124,22 @@ fn check_budget<'a>(
 }
 
 fn validate_samples<'a>(
-    case: &Scenario<'a>,
+    observations: &'a [Observation<'a>],
+    now: u64,
     index: usize,
     latency: bool,
     is_route: impl Fn(&str) -> bool,
 ) -> Result<CaseSamples<'a>, CompareError> {
     use CompareError::*;
     let mut samples = BTreeMap::new();
-    for sample in case.observations {
+    for sample in observations {
         if samples.insert(sample.route, sample).is_some() {
             return Err(Duplicate(index));
         }
         if !is_route(sample.route) {
             return Err(BadRoute(index));
         }
-        if sample.at > case.now {
+        if sample.at > now {
             return Err(Future(index));
         }
         if !latency && sample.latency_ms.is_some() {
@@ -179,11 +180,15 @@ pub fn compare(
     let mut buffers = EvaluationBuffers::default();
     let mut changes = Vec::new();
     for (index, case) in cases.iter().enumerate() {
-        let samples = validate_samples(case, index, latency, |id| {
+        let samples = validate_samples(case.observations, case.now, index, latency, |id| {
             before.is_route(id) && after.is_route(id)
         })?;
-        let a = before.explain(case, &samples, index, &mut buffers);
-        let b = after.explain(case, &samples, index, &mut buffers);
+        let a = before
+            .for_target(case.target)
+            .explain(case.now, &samples, index, &mut buffers);
+        let b = after
+            .for_target(case.target)
+            .explain(case.now, &samples, index, &mut buffers);
         let (a, b) = (a?, b?);
         if a != b {
             changes.push(Change {
@@ -253,28 +258,26 @@ pub fn replay(
     let input = generation.imported();
     check_budget(input.source_len(), 0, frames.iter().map(|f| f.observations)).map_err(Invalid)?;
     let plan = input.prepare().map_err(Invalid)?;
+    let query = plan.for_target(target);
     let latency = input.version() == Version::V2;
     let mut buffers = EvaluationBuffers::default();
     let mut steps = Vec::with_capacity(frames.len());
     for (index, frame) in frames.iter().enumerate() {
-        let case = Scenario {
-            target,
-            now: frame.now,
-            observations: frame.observations,
-        };
-        if index > 0 && case.now < frames[index - 1].now {
+        if index > 0 && frame.now < frames[index - 1].now {
             return Err(ReplayError::BackwardTime(index));
         }
-        let samples =
-            validate_samples(&case, index, latency, |id| plan.is_route(id)).map_err(Invalid)?;
-        let decision = match plan.explain(&case, &samples, index, &mut buffers) {
+        let samples = validate_samples(frame.observations, frame.now, index, latency, |id| {
+            plan.is_route(id)
+        })
+        .map_err(Invalid)?;
+        let decision = match query.explain(frame.now, &samples, index, &mut buffers) {
             Ok(summary) => Some(summary),
             Err(CompareError::UnusableDefault(_)) => None,
             Err(error) => return Err(Invalid(error)),
         };
         steps.push(Step {
             index,
-            now: case.now,
+            now: frame.now,
             decision,
         });
     }

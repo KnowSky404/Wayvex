@@ -41,7 +41,7 @@ impl Row<'_> {
     }
 }
 
-struct Rule {
+pub(super) struct Rule {
     row: usize,
     predicate: Predicate,
     group: usize,
@@ -392,11 +392,14 @@ impl Plan {
     }
 
     pub(super) fn explain(&self, target: &Target) -> Outcome<'_> {
-        self.explain_with(target, &self.choices)
+        self.explain_with(self.first_match(target), &self.choices)
     }
 
-    fn explain_with(&self, target: &Target, choices: &[Option<Choice>]) -> Outcome<'_> {
-        let matched = self.rules.iter().find(|r| r.predicate.matches(target));
+    fn first_match(&self, target: &Target) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.predicate.matches(target))
+    }
+
+    fn explain_with(&self, matched: Option<&Rule>, choices: &[Option<Choice>]) -> Outcome<'_> {
         let group = matched.map_or(self.default, |r| r.group);
         let choice = choices[group].as_ref().expect("validated group");
         Outcome {
@@ -451,9 +454,13 @@ impl<'a> ScenarioPlan<'a> {
         })
     }
 
+    pub(super) fn first_match(&self, target: &Target) -> Option<&Rule> {
+        self.plan.first_match(target)
+    }
+
     pub(super) fn explain(
         &self,
-        target: &Target,
+        matched: Option<&Rule>,
         now: u64,
         samples: &super::scenario::Samples<'_>,
         buffers: &mut EvaluationBuffers<'a>,
@@ -469,7 +476,7 @@ impl<'a> ScenarioPlan<'a> {
         let fallback = choices[self.plan.default].as_ref().ok_or(InvalidGraph)?;
         Ok(fallback
             .available()
-            .then(|| self.plan.explain_with(target, choices)))
+            .then(|| self.plan.explain_with(matched, choices)))
     }
 }
 
