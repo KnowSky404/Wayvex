@@ -383,15 +383,24 @@ the test client's explicit proxy setting and use the default offline build.
 
 ## Verification
 
+From the repository root with the prefetched cache, keep all proxy
+commands on the same target directory. A global `CARGO_TARGET_DIR` can
+otherwise put the new build elsewhere while leaving an older binary
+in `proxy/target`. Use a trusted checkout with no concurrent writers.
+Use the native Cargo layout without a `build.target` or `CARGO_BUILD_TARGET`
+override so the debug binary lands at `proxy/target/debug/wayvex`.
+
 ```sh
+set -eu
 cargo fmt --manifest-path proxy/Cargo.toml --all --check
-cargo clippy --manifest-path proxy/Cargo.toml --all-targets --frozen -- -D warnings
-cargo test --manifest-path proxy/Cargo.toml --frozen
-python3 -B proxy/loopback.py proxy/target/debug/wayvex
-python3 -B proxy/reload_loopback.py proxy/target/debug/wayvex
-python3 -B proxy/https_loopback.py proxy/target/debug/wayvex
-python3 -B proxy/auth_loopback.py proxy/target/debug/wayvex
+cargo clippy --manifest-path proxy/Cargo.toml --target-dir proxy/target --all-targets --frozen -- -D warnings
+cargo test --manifest-path proxy/Cargo.toml --target-dir proxy/target --frozen
+cargo build --manifest-path proxy/Cargo.toml --target-dir proxy/target --frozen
 ```
+
+The commands above run offline. On an isolated Linux host, continue with
+the [opt-in acceptance commands](ACCEPTANCE.md#reproduce) to exercise the
+built binary. These include the session, shutdown and DNS transport tests.
 
 The Python commands use owned loopback sockets. Use Linux, Python 3.11+,
 curl with SOCKS support, procfs, pidfds and strace with `--kill-on-exit`
@@ -409,20 +418,12 @@ synthetic test CAs, chains, keys and credentials. No test secrets are checked
 in. See the [dependency and notice record](DEPENDENCIES.md) for the
 reviewed Linux build inputs and test versions.
 
-For D3, also run the five explicit [DNS transport tests](DEPENDENCIES.md)
-and the independent CLI fixture on owned IPv4 and IPv6 loopback.
-
-```sh
-python3 -B proxy/dns_loopback.py proxy/target/debug/wayvex
-```
-
-It checks DNS peers and dial counts separately with strace, exercises
-A and AAAA across resolver families, and covers authentication, policy,
-truncation, timeout, cancellation, cache expiry and single-address dialing.
+The [D3 suite](dns_loopback.py) checks DNS peers and dial counts
+separately with strace, exercises A and AAAA across resolver families,
+and covers authentication, policy, truncation, timeout, cancellation,
+cache expiry and single-address dialing.
 
 ## BAP4 matrix
 
-After the three suites above, run the [complete matrix and session task
-check](ACCEPTANCE.md) against the same binary and source revision. These
-checks require an isolated Linux host. They cover all 30 mode pairs,
+The [complete matrix](ACCEPTANCE.md) covers all 30 mode pairs,
 including both mixed ingress branches and each mixed outlet member.

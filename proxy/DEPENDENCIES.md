@@ -49,7 +49,7 @@ Run the frozen proxy tests for offline vectors. On an isolated host with
 owned IPv4 and IPv6 loopback, explicitly run the five UDP/TCP tests too.
 
 ```sh
-cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored dns::tests::loopback
+cargo test --manifest-path proxy/Cargo.toml --target-dir proxy/target --frozen --bin wayvex -- --ignored dns::tests::loopback
 ```
 
 ## TLS choices
@@ -106,7 +106,7 @@ from the repository root.
 ```sh
 cargo tree --manifest-path proxy/Cargo.toml --frozen -e features
 cargo tree --manifest-path proxy/Cargo.toml --frozen --target all -i ring
-cargo build --manifest-path proxy/Cargo.toml --frozen -vv
+cargo build --manifest-path proxy/Cargo.toml --target-dir proxy/target --frozen -vv
 ```
 
 All 51 Alpha.1 registry archive SHA-256 values matched the lockfile. Compared
