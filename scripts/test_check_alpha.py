@@ -1,11 +1,13 @@
 """Offline Alpha record CLI checks with inert binaries in disposable SHA-256 repos."""
 
+import io
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import unittest
 
-from package_alpha import digest, document
+from package_alpha import INDEX, digest, document
 from test_recheck_build import ARGS, LOCAL, MANIFEST, inert
 import test_report_build as baseline
 
@@ -29,14 +31,26 @@ class AlphaRecord(unittest.TestCase):
         (self.root / "proxy/Cargo.toml").write_text(MANIFEST.replace("wayvex", "wayvex-proxy"))
         lock = LOCAL + LOCAL.replace("wayvex", "wayvex-proxy")
         self.registry = {}
+        self.cache = self.root / "PRIVATE-output/cache/registry/cache" / INDEX
+        self.cache.mkdir(parents=True)
         for version, built in (("1.0.0", True), ("2.0.0", False)):
             key = f"fixture-lib-{version}"
-            checksum = digest(key.encode())
+            crate = self.cache / (key + ".crate")
+            notices = []
+            with tarfile.open(crate, "w:gz") as archive:
+                for name in ("nested/LICENSE-MIT", "NOTICE", "src/lib.rs"):
+                    entry = tarfile.TarInfo(f"{key}/{name}")
+                    data = name.encode()
+                    entry.size = len(data)
+                    archive.addfile(entry, io.BytesIO(data))
+                    if built and name != "src/lib.rs":
+                        notices.append(f"notices/{entry.name}")
+            checksum = digest(crate.read_bytes())
             lock += (f'[[package]]\nname = "fixture-lib"\nversion = "{version}"\n'
                      'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
                      f'checksum = "{checksum}"\n')
             self.registry[key] = dict(sha256=checksum, license="MIT", built=built,
-                                      notices=[f"notices/{key}/LICENSE"] if built else [])
+                                      notices=sorted(notices))
         (self.root / "proxy/Cargo.lock").write_text(lock)
         for source in (*GUIDES.values(), *RUST):
             (self.root / source).parent.mkdir(parents=True, exist_ok=True)
@@ -180,6 +194,13 @@ class AlphaRecord(unittest.TestCase):
 
     def second_build(self):
         output = self.root / "PRIVATE-output"
+        for item in self.registry.values():
+            for name in item["notices"]:
+                path = self.package / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.split("/", 2)[2].encode())
+        (self.package / "notices/rust").mkdir()
+        (self.package / "notices/rust/COPYRIGHT").write_text("review separately")
         for source in RUST:
             path = self.package / "source" / source
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -201,6 +222,41 @@ class AlphaRecord(unittest.TestCase):
         self.record["native"] = {self.native.name: digest(self.native.read_bytes())}
         self.build.write_bytes(document(self.record))
         return self.package, self.commit, "--build", self.root, output
+
+    def test_second_build_rechecks_nested_notice_bytes_and_inventory(self):
+        args = self.second_build()
+        built, unused = self.registry
+        nested = self.package / "notices" / built / "nested/LICENSE-MIT"
+        saved = nested.rename(self.root / "saved")
+        self.check(status=0)
+        self.check(*args)
+        nested.symlink_to(saved)
+        self.check(*args)
+        nested.unlink()
+        nested.write_bytes(b"PRIVATE")
+        self.check(*args)
+        saved.replace(nested)
+        saved.hardlink_to(nested)
+        self.check(*args)
+        saved.unlink()
+        extra = self.package / "notices" / unused / "NOTICE"
+        extra.parent.mkdir()
+        extra.write_bytes(b"NOTICE")
+        self.check(*args)
+
+    def test_second_build_binds_notice_lists_to_verified_crates(self):
+        args = self.second_build()
+        built, unused = self.registry
+        names = self.registry[built]["notices"]
+        for key, wrong in ((built, names[::-1]), (built, names[:1]), (unused, names)):
+            record = {**self.registry, key: dict(self.registry[key], notices=wrong)}
+            self.inventory.write_bytes(document(record))
+            self.check(*args)
+        self.inventory.write_bytes(document(self.registry))
+        crate = self.cache / (built + ".crate")
+        # Trailing bytes change the digest without changing the tar members.
+        crate.write_bytes(crate.read_bytes() + b"PRIVATE")
+        self.check(*args)
 
     def test_native_record_is_required_only_for_second_build(self):
         args = self.second_build()
