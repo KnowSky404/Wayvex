@@ -40,10 +40,33 @@ configuration and binary for recovery. No tag or publication is implied.
 
 ## Automated first use
 
-A67 · Linux x86-64 GNU · opt-in only. Follow the [package procedure](../proxy/PACKAGING.md)
-and verify both unsigned archives against separately recorded digests before
-extracting into private directories. Check both internal SHA256SUMS files.
-Use a trusted, isolated host with Python 3.11+ and no real credentials.
+Use a trusted, isolated Linux x86-64 GNU host with Python 3.11+ and no real
+credentials. Follow the [package procedure](../proxy/PACKAGING.md) and
+verify each unsigned archive against a separately recorded digest before
+extracting into a private directory. Check the internal SHA256SUMS. Run
+these opt-in commands from the repository root with the proxy executable
+at the archive root. The offline executable cannot serve requests.
+
+### Try one build
+
+```sh
+python3 -B scripts/test_first_use.py --smoke /absolute/path/to/wayvex
+```
+
+Alpha.2, Alpha.3 and Alpha.4 support this trial. It writes a temporary
+policy, confirms that `explain` identifies the blocking rule and runs
+`check` and `inspect` where available (Alpha.3+). Two local test peers
+exercise the proxy. Expect HTTP 200 with `pong` and HTTP 403 with no
+connection to the denied peer. `Smoke passed` also confirms clean shutdown.
+On failure, check the reported stage, executable path and availability of
+127.0.0.1 and 127.0.0.2 in the isolated environment. If `check` or
+`startup` fails, confirm you selected `wayvex` at the package root
+instead of `offline/wayvex`. This trial does
+not test recovery or count toward Beta.1.
+
+### Rehearse an upgrade and rollback (A67)
+
+Set `candidate` and `previous` to the two verified package directories.
 
 ```sh
 python3 -B scripts/test_first_use.py "$candidate/wayvex" "$previous/wayvex"

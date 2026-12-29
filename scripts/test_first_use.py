@@ -1,4 +1,4 @@
-"""Opt-in Linux trial with two verified builds and private synthetic TCP peers."""
+"""Opt-in Linux trial with verified builds and private synthetic TCP peers."""
 
 import argparse
 import os
@@ -19,9 +19,13 @@ OK = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong"
 DENIED = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 
+class TrialFailure(RuntimeError):
+    pass
+
+
 def require(condition, stage):
     if not condition:
-        raise RuntimeError(stage)
+        raise TrialFailure(stage)
 
 
 def authority(peer):
@@ -65,14 +69,15 @@ def serve(binary, config, address, origin, blocked):
     require(not select.select([origin, blocked], [], [], 0)[0], "unexpected dial")
 
 
-def trial(candidate, previous, root):
+def trial(candidate, previous, root, *, legacy=False):
     with socket.create_server((LOCAL, 0)) as origin, socket.create_server(("127.0.0.2", 0)) as blocked:
         origin.settimeout(TIMEOUT)
         with socket.create_server((LOCAL, 0)) as reserve:
             address = reserve.getsockname()
             common = f"proxy 1\nlisten http {authority(reserve)}\nallow {authority(origin)}\n"
             backup = root / "previous.conf"
-            backup.write_text(common + "default direct\n")
+            if previous is not None:
+                backup.write_text(common + "default direct\n")
             config = root / "proxy.conf"
             config.write_text(common + f"allow {authority(blocked)}\npolicy policy.wvx\n")
             policy = root / "policy.wvx"
@@ -80,13 +85,22 @@ def trial(candidate, previous, root):
                 "wayvex 1 100 10\ncandidate local direct\ncandidate stop reject\n"
                 "group yes local\ngroup no stop\nrule block ip 127.0.0.2 no\ndefault yes\n"
             )
-            # Keep the port occupied for both offline commands.
-            for command, expected in [("check", b"valid proxy configuration\n"), ("inspect", REPORT)]:
-                result = subprocess.run([candidate, command, config], capture_output=True,
-                                        timeout=TIMEOUT)
-                require((result.returncode, result.stdout, result.stderr) == (0, expected, b""), command)
+            # Keep the listener occupied during the offline checks.
+            checks = [
+                (["explain", policy, "ip", "127.0.0.2"],
+                 b"rule=block group=no candidate=stop action=reject reason=first-match/explicit-reject\n")
+            ]
+            if not legacy:
+                checks.extend([(["check", config], b"valid proxy configuration\n"),
+                               (["inspect", config], REPORT)])
+            for args, expected in checks:
+                result = subprocess.run([candidate, *args], capture_output=True, timeout=TIMEOUT)
+                require((result.returncode, result.stdout, result.stderr) == (0, expected, b""), args[0])
 
         serve(candidate, config, address, origin, blocked)
+        if previous is None:
+            return
+
         # Simulate an incomplete upgrade on restart, with the listener free.
         policy.unlink()
         for command in ("check", "serve"):
@@ -100,27 +114,37 @@ def trial(candidate, previous, root):
         serve(previous, config, address, origin, blocked)
 
 
+def version(binary):
+    releases = {f"0.2.0-alpha.{n}\n".encode(): n for n in (2, 3, 4)}
+    result = subprocess.run([binary, "--version"], capture_output=True, timeout=TIMEOUT)
+    require(result.returncode == 0 and not result.stderr, "version check")
+    require(result.stdout in releases, "unexpected binary version")
+    return releases[result.stdout]
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--smoke", action="store_true", help="try one build without testing rollback")
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("previous", type=Path)
+    parser.add_argument("previous", type=Path, nargs="?")
     args = parser.parse_args()
+    if args.smoke != (args.previous is None):
+        parser.error("use --smoke CANDIDATE or CANDIDATE PREVIOUS")
+    label = "Smoke" if args.smoke else "A67"
     try:
-        require(not args.candidate.samefile(args.previous), "distinct builds required")
-        versions = []
-        for binary in (args.candidate, args.previous):
-            result = subprocess.run([binary.resolve(), "--version"], capture_output=True, timeout=TIMEOUT)
-            require(result.returncode == 0 and not result.stderr, "version check")
-            versions.append(result.stdout)
-        require(versions in ([b"0.2.0-alpha.4\n", b"0.2.0-alpha.2\n"],
-                             [b"0.2.0-alpha.4\n", b"0.2.0-alpha.3\n"],
-                             [b"0.2.0-alpha.3\n", b"0.2.0-alpha.2\n"]),
-                "unexpected binary version")
+        candidate = args.candidate.resolve(strict=True)
+        previous = args.previous.resolve(strict=True) if args.previous else None
+        if previous is not None:
+            require(not candidate.samefile(previous), "distinct builds required")
+        current = version(candidate)
+        if previous is not None:
+            require(current > version(previous), "unexpected binary version")
         with tempfile.TemporaryDirectory() as directory:
-            trial(args.candidate.resolve(), args.previous.resolve(), Path(directory))
+            trial(candidate, previous, Path(directory), legacy=current == 2)
     except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
-        parser.exit(1, f"A67 failed: {error if isinstance(error, RuntimeError) else type(error).__name__}\n")
-    print("A67 passed")
+        reason = error if isinstance(error, TrialFailure) else type(error).__name__
+        parser.exit(1, f"{label} failed: {reason}\n")
+    print("Smoke passed (HTTP 200, HTTP 403 by rule block, clean shutdown)" if args.smoke else "A67 passed")
 
 
 if __name__ == "__main__":
