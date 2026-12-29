@@ -4,7 +4,7 @@ use super::syntax::{Body, Candidate, Item, Mode, Predicate, Row};
 use super::{Diagnostic, ErrorKind, ImportError, Outcome, Severity};
 use crate::{Action, Target, lint, strategy};
 use ErrorKind::InvalidGraph;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 impl Predicate {
@@ -186,11 +186,12 @@ fn resolve(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Topology, Err
                 if members.is_empty() {
                     return Err(InvalidGraph);
                 }
-                let mut seen = BTreeSet::new();
                 children[index].reserve_exact(members.len());
                 for &member in members {
                     let child = *ids.get(member).ok_or(InvalidGraph)?;
-                    if !seen.insert(child) {
+                    // Each group adds all its edges together, so a repeated
+                    // child still has this group as its most recent parent.
+                    if parents[child].last() == Some(&index) {
                         return Err(InvalidGraph);
                     }
                     if matches!(mode, Mode::Latency)
