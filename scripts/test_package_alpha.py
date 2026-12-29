@@ -1,12 +1,14 @@
 """Local package guards. Never invoke Cargo or open network sockets."""
 
 import contextlib
+import gzip
 import hashlib
 import io
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import alpha_rustc
 import package_alpha as package
@@ -68,6 +70,53 @@ class Alpha(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package.archive(self.directory, "unit", files)
                 self.assertFalse((self.directory / "unit.tar.gz").exists())
+
+    def assert_unpublished(self, files, error=ValueError):
+        before = set(self.directory.iterdir())
+        with contextlib.redirect_stdout(io.StringIO()) as output, self.assertRaises(error):
+            package.archive(self.directory, "unit", files)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(set(self.directory.iterdir()), before)
+
+    def test_ustar_failure_after_binary_leaves_no_stage_or_archive(self):
+        self.assert_unpublished({"wayvex": b"binary", "z" * 101: b"too long"})
+
+    def test_existing_archive_is_never_replaced(self):
+        output = self.directory / "unit.tar.gz"
+        output.write_bytes(b"original")
+        self.assert_unpublished({"wayvex": b"new"}, FileExistsError)
+        self.assertEqual(output.read_bytes(), b"original")
+
+    def test_damaged_archive_end_blocks_publication(self):
+        write = package.write_archive
+
+        def damage(output, name, files):
+            write(output, name, files)
+            if fault == "gzip":
+                output.write_bytes(output.read_bytes()[:-8])
+                return
+            data = gzip.decompress(output.read_bytes())
+            with tarfile.open(fileobj=io.BytesIO(data)) as bundle:
+                bundle.getmembers()
+                end = bundle.offset
+            damaged = data[:end] if fault == "missing" else data[:end] + b"!" + data[end+1:]
+            output.write_bytes(gzip.compress(damaged))
+
+        for fault in ("gzip", "missing", "corrupt"):
+            with self.subTest(fault=fault), patch.object(package, "write_archive", damage):
+                self.assert_unpublished({"wayvex": b"binary"}, EOFError if fault == "gzip" else ValueError)
+
+    def test_equal_size_corruption_blocks_publication(self):
+        add = tarfile.TarFile.addfile
+
+        def corrupt(bundle, entry, fileobj):
+            if entry.name == target:
+                fileobj = io.BytesIO(b"!" * entry.size)
+            add(bundle, entry, fileobj)
+
+        for target in ("unit/wayvex", "unit/SHA256SUMS"):
+            with self.subTest(target=target), patch.object(tarfile.TarFile, "addfile", corrupt):
+                self.assert_unpublished({"wayvex": b"binary"})
 
     def test_corrupt_cache_stops_before_build(self):
         cache = self.directory / "registry"

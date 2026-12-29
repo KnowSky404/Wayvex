@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import tomllib
 
 from check_candidate import check_checkout, git
@@ -127,6 +128,17 @@ def archive(destination, name, files):
         f"{digest(data)}  {path}\n" for path, data in sorted(files.items())).encode()
     files = {**files, "SHA256SUMS": checksums}
     output = destination / (name + ".tar.gz")
+    with tempfile.TemporaryDirectory(dir=destination) as stage:
+        staged = Path(stage) / "bundle"
+        write_archive(staged, name, files)
+        verify_archive(staged, name, files)
+        checksum = digest(staged.read_bytes())
+        # Publish in one create-only operation, even if another writer won.
+        output.hardlink_to(staged)
+    print(checksum, output.name, sep="  ")
+
+
+def write_archive(output, name, files):
     with output.open("xb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as stream:
         with tarfile.open(mode="w|", fileobj=stream, format=tarfile.USTAR_FORMAT) as bundle:
             for path, data in sorted(files.items()):
@@ -134,7 +146,22 @@ def archive(destination, name, files):
                 entry.mode = 0o755 if path in BINARIES else 0o644
                 entry.size = len(data)
                 bundle.addfile(entry, io.BytesIO(data))
-    print(digest(output.read_bytes()), output.name, sep="  ")
+
+
+def verify_archive(output, name, files):
+    with gzip.open(output, "rb") as stream, tarfile.open(fileobj=stream, mode="r:") as bundle:
+        for path, data in sorted(files.items()):
+            entry = bundle.next()
+            require(entry is not None and entry.type == tarfile.REGTYPE
+                    and entry.name == f"{name}/{path}" and entry.size == len(data)
+                    and entry.mode == (0o755 if path in BINARIES else 0o644)
+                    and entry.uid == entry.gid == entry.mtime == 0
+                    and bundle.extractfile(entry).read() == data, "archive member mismatch")
+        # TarFile.next() treats malformed final headers as EOF. Check both
+        # end blocks and all remaining padding, reading through the gzip CRC.
+        stream.seek(bundle.offset)
+        tail = stream.read()
+        require(len(tail) >= 2 * tarfile.BLOCKSIZE and not any(tail), "invalid archive end")
 
 
 def main():
