@@ -216,7 +216,10 @@ def main():
     args = parser.parse_args()
     out = args.output.resolve()
     require(Path.cwd() == ROOT and not out.is_relative_to(ROOT), "check working and output paths")
-    tree = git("rev-parse", "HEAD^{tree}").strip()
+    try:
+        tree = git("rev-parse", "HEAD^{tree}").strip()
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        parser.exit(1, "Cannot read the HEAD tree. Check the checkout and run git --no-lazy-fetch --version\n")
     check_checkout(tree)
     version = source_version(ROOT)
     require(version == "0.2.0-alpha.4", "review version-specific Alpha inputs")

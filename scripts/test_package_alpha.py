@@ -4,6 +4,7 @@ import contextlib
 import gzip
 import hashlib
 import io
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -17,6 +18,21 @@ import package_alpha as package
 class Alpha(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_unreadable_head_stops_before_output(self):
+        out = self.directory / "out"
+        for failure in (FileNotFoundError("private"), ValueError("private"),
+                        subprocess.CalledProcessError(129, ["git"], stderr=b"private")):
+            with (patch("sys.argv", ["package_alpha.py", "cache", str(out)]),
+                  patch.object(package, "git", side_effect=failure) as git,
+                  contextlib.redirect_stderr(io.StringIO()) as err,
+                  self.assertRaises(SystemExit) as exit):
+                package.main()
+            git.assert_called_once_with("rev-parse", "HEAD^{tree}")
+            self.assertEqual(exit.exception.code, 1)
+            self.assertIn("git --no-lazy-fetch --version", err.getvalue())
+            self.assertNotIn("private", err.getvalue())
+            self.assertFalse(out.exists())
 
     def test_deterministic_archive_and_inventory(self):
         items = {"wayvex": b"a", "offline/wayvex": b"b", "source/src/main.rs": b"c"}
