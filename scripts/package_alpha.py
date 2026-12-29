@@ -139,7 +139,7 @@ def main():
     tree = git("rev-parse", "HEAD^{tree}").strip()
     check_checkout(tree)
     version = source_version(ROOT)
-    require(version == "0.2.0-alpha.3", "review version-specific Alpha inputs")
+    require(version == "0.2.0-alpha.4", "review version-specific Alpha inputs")
     channel = manifest("rust-toolchain.toml")["toolchain"]["channel"]
     tool = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
     for path in (ROOT, tool, out):

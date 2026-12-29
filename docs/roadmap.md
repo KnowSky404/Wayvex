@@ -9,7 +9,7 @@ verify that the proxy honors it.
 
 - The default CLI validates and explains v1 policy offline. The Rust library
   also imports v2, compares staged generations and evaluates synthetic health
-  data. Changing a running proxy configuration still requires a restart.
+  data. The Alpha.4 candidate supports [same-listener replacement](specs/alpha4-runtime.md).
 - [Alpha.1](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
   added an optional TCP proxy with HTTP/1.1, CONNECT, HTTPS proxy hops,
   SOCKS5, a mixed listener, hop authentication and at most one upstream.
@@ -69,8 +69,7 @@ X indicates direct impact. 0 indicates no direct impact.
 | Recover from invalid changes | 0 | X | X | 0 |
 | Roll back an upgrade | X | 0 | X | X |
 
-Reuse startup decisions to prevent drift. Keep restart-based loading until
-revocation and recovery tests pass. Prioritize installation fixes if trial
+Reuse startup decisions to prevent drift. Restart when the listener address, protocol or authentication requirement changes. Prioritize installation fixes if trial
 users cannot reach the diagnostic steps.
 
 ## After each preview

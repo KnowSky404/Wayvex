@@ -48,7 +48,7 @@ absolute. Use trusted regular UTF-8 files up to 64 KiB each. At startup the
 proxy evaluates each allowed destination against the same snapshot.
 Direct selects the approved local endpoint. Route selects the outlet with
 the exact candidate ID. Reject, unavailable and unmapped routes deny without dialing.
-Restart to reload. Local DNS is disabled by default. No proxy discovery or second attempt.
+See [live configuration and counters](#live-configuration-and-counters). Local DNS is disabled by default. No proxy discovery or second attempt.
 
 Wait for `proxy ready` on stderr. Choose `http`, `https`, `socks5`, `socks5h` or
 `mixed` in the listen line. Mixed peeks once without consuming the byte.
@@ -56,6 +56,41 @@ Wait for `proxy ready` on stderr. Choose `http`, `https`, `socks5`, `socks5h` or
 Anything else closes the connection. There is no TLS detection, protocol
 retry or system routing change. The existing offline
 commands and help retain their exact output.
+
+## Live configuration and counters
+
+On Linux, send signals only to your own confirmed Alpha.4 serve process
+after `proxy ready`. They can terminate older binaries. Keep stderr drained.
+Use a trusted local directory. Place new policy, certificate and credential
+files under fresh names. Check a replacement file in the same directory,
+then atomically rename it over the original. Keep all files unchanged until
+the acknowledgement. For example, with the PID saved in `pid`:
+
+```sh
+./wayvex check next.conf && mv next.conf proxy.conf && kill -HUP "$pid"
+```
+
+Wait for `proxy reloaded generation=N` before testing a new connection.
+Generation 1 is the startup configuration. A valid replacement must keep
+the bind address, protocol and listener authentication requirement. It
+disconnects **all** old sessions, cancels pending setup and discards DNS
+caches before acknowledging success. Reconnect clients. SIGTERM and SIGINT
+retain the two-second grace for established transfers.
+
+`proxy reload rejected generation=N` means the old permissions, sessions
+and caches are still active. Restore a reviewed file and reload to roll
+back. For urgent revocation stop the proxy. Validation times out after
+five seconds. A timed-out worker cannot activate its result and blocks
+another load until it exits. Send requests one at a time as signals can
+coalesce. A delayed response is not confirmation.
+
+Use `kill -USR1 "$pid"` for one line of aggregate counters on stderr.
+Pending sessions are setting up, active sessions are transferring, closed
+includes failures and cancellations, and overflow counts capacity refusals.
+Admitted equals pending plus active plus closed before saturation. Payload
+bytes count successful bidirectional tunnel and HTTP body writes, excluding
+headers and framing. Totals persist across replacements and reset on restart.
+See the [runtime contract](../docs/specs/alpha4-runtime.md).
 
 ## Explicit loopback DNS
 
@@ -168,7 +203,7 @@ default via chosen
   object per file. No whitespace in paths, final symlinks or duplicate
   certificates within a list. Relative paths start beside the config.
   Check the entire config before binding, including unused outlets.
-  Limit HTTPS outlets to 128. Replace files and restart to rotate trust.
+  Limit HTTPS outlets to 128. Rotate trust with a validated replacement or restart.
 - The listener accepts HTTP/1.1 clients that omit ALPN, including curl
   8.14.1. An offered list must contain `http/1.1`. The upstream must
   explicitly select `http/1.1`. No resumption, early data, protocol
@@ -274,7 +309,7 @@ default via chosen
   512 bytes, with no whitespace in its path. The standalone token `auth`
   starts the suffix, so use `./auth` for a certificate file of that name.
   Invalid files and unsupported combinations fail before bind.
-- To rotate, replace the protected file and restart. On failure, stop the
+- To rotate, stage a new protected file and reload or restart. On failure, stop the
   listener, discard both synthetic credentials and restore the last reviewed
   configuration and build together. Keep authentication-required services
   stopped if that build lacks the required method.
@@ -353,11 +388,12 @@ cargo fmt --manifest-path proxy/Cargo.toml --all --check
 cargo clippy --manifest-path proxy/Cargo.toml --all-targets --frozen -- -D warnings
 cargo test --manifest-path proxy/Cargo.toml --frozen
 python3 -B proxy/loopback.py proxy/target/debug/wayvex
+python3 -B proxy/reload_loopback.py proxy/target/debug/wayvex
 python3 -B proxy/https_loopback.py proxy/target/debug/wayvex
 python3 -B proxy/auth_loopback.py proxy/target/debug/wayvex
 ```
 
-The three Python commands use owned loopback sockets. Use Linux, Python 3.11+,
+The Python commands use owned loopback sockets. Use Linux, Python 3.11+,
 curl with SOCKS support, procfs, pidfds and strace with `--kill-on-exit`
 and permission to trace a child process.
 The DNS test observes socket creation, accept and connect calls in the synthetic

@@ -13,7 +13,15 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
-## Third Alpha candidate
+## Fourth Alpha candidate
+
+0.2.0-alpha.4 adds [local control signals](specs/alpha4-runtime.md) to
+the optional Linux proxy. Existing files need no migration. SIGHUP now
+requests replacement and SIGUSR1 prints totals. Review supervisor signals
+before upgrading. Disable both signals before restoring the Alpha.3 binary
+and its matching files. No tag or publication is implied.
+
+## Third Alpha candidate (historical)
 
 0.2.0-alpha.3 adds check and inspect to the optional proxy CLI. The
 default CLI, existing proxy commands, file grammar and network boundary
@@ -28,13 +36,14 @@ extracting into private directories. Check both internal SHA256SUMS files.
 Use a trusted, isolated host with Python 3.11+ and no real credentials.
 
 ```sh
-python3 -B scripts/test_first_use.py "$candidate/wayvex" "$alpha2/wayvex"
+python3 -B scripts/test_first_use.py "$candidate/wayvex" "$previous/wayvex"
 ```
 
 Pass requires the expected versions, successful check and inspect while
 the port is occupied, HTTP 200 for the allowed target, HTTP 403 and zero
 connections to the denied target, clean termination and a repeat using
-the restored Alpha.2 binary and configuration. A failure returns nonzero.
+the restored previous binary and configuration. Use Alpha.4 with Alpha.3,
+or Alpha.3 with Alpha.2 for the historical rehearsal. A failure returns nonzero.
 Stop on failure and follow the [safety plan](specs/alpha3-safety.md).
 This rehearsal does not count toward the [Beta.1 trials](https://github.com/KnowSky404/Wayvex/issues/81).
 
@@ -115,7 +124,7 @@ even when the source version has not changed. For example, this dry run
 uses the Alpha candidate version and creates no ref.
 
 ```sh
-python3 -B scripts/check_release.py --tag v0.2.0-alpha.3
+python3 -B scripts/check_release.py --tag v0.2.0-alpha.4
 ```
 
 - Use exactly `v<VERSION>` for Git tags. Only tags take the lowercase
@@ -206,7 +215,7 @@ or `target/release/wayvex` in the default native Cargo layout.
 
 ```sh
 python3 -B scripts/test_report_build.py
-python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.3
+python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.4
 ```
 
 The reporter writes one deterministic JSON line to stdout.
@@ -237,7 +246,7 @@ canonical report intact outside the checkout.
 
 ```sh
 python3 -B scripts/test_recheck_build.py
-python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.3 < saved.json
+python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.4 < saved.json
 ```
 
 Exit 0 means the local report still matches byte for byte. The version

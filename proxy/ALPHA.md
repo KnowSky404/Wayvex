@@ -1,4 +1,4 @@
-# Wayvex 0.2.0-alpha.3 · unsigned candidate
+# Wayvex 0.2.0-alpha.4 · unsigned candidate
 
 Use only on an isolated, trusted Linux x86-64 GNU host. The checked build
 uses Debian 13, glibc 2.41, libgcc_s and the system dynamic loader.
@@ -58,6 +58,13 @@ curl -q --noproxy '' --proxy http://127.0.0.1:1080 http://127.0.0.1:18080/check.
 curl -q --noproxy '' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/check.txt
 ```
 
+## Local control
+
+After startup, SIGHUP requests a reload from the same path. Success closes
+all old sessions and clears caches. On rejection old permissions remain
+active. SIGUSR1 prints aggregate counters. See PROXY.md for safe file
+rotation, acknowledgement and recovery. Disable signals before downgrading.
+
 ## Boundaries
 
 - Only explicitly allowed, owned loopback endpoints are in scope. Keep
@@ -95,8 +102,8 @@ curl -q --noproxy '' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/che
 
 Stop both test processes with Ctrl-C to clear the proxy cache. Stop any
 separate DNS fixture, remove explicit client proxy settings and discard
-temporary credentials. Restore the reviewed Alpha.2 binary and its matching
-configuration. Remove check and inspect invocations from scripts. Use `./offline/wayvex` for
+temporary credentials. Restore the reviewed Alpha.3 binary and its matching
+configuration. Remove reload and statistics signals from scripts. Use `./offline/wayvex` for
 offline-only work. Keep a listener stopped when required authentication
 is unavailable. No service installation or host configuration is needed.
 
