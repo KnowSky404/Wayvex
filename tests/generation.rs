@@ -278,6 +278,35 @@ fn a_hit_cannot_fall_through_and_each_case_uses_its_own_target() {
 }
 
 #[test]
+fn v1_comparison_shares_observations_but_not_age_limits_or_prior_cases() {
+    // Distinct rule IDs keep both summaries visible even when the outcomes agree.
+    let shorter = V1
+        .replace("100 10\n", "100 5\n")
+        .replace("rule hit", "rule new");
+    let (left, right) = pair(V1, &shorter);
+    let target = hit();
+    let up = [observation("r", 90, true, None)];
+    let down = [observation("r", 90, false, None)];
+    let cases = [
+        case(&target, 100, &up),
+        case(&target, 95, &down),
+        case(&target, 95, &[]),
+        case(&target, 95, &up),
+    ];
+    let changes = compare(&left, &right, &cases).unwrap();
+    assert_eq!(changes.len(), cases.len());
+    let expected = [
+        ("fresh-up", "stale"),
+        ("down", "down"),
+        ("missing", "missing"),
+        ("fresh-up", "fresh-up"),
+    ];
+    for (change, reasons) in changes.iter().zip(expected) {
+        assert_eq!((change.before().reason(), change.after().reason()), reasons);
+    }
+}
+
+#[test]
 fn mixed_versions_use_independent_decreasing_times_and_compare_reason_alone() {
     let target = hit();
     let down = [observation("r", 0, false, None)];

@@ -27,6 +27,7 @@ use std::sync::Arc;
 pub use crate::lint::Severity;
 use crate::{Action, Document, Snapshot, Target, lint};
 use plan::Plan;
+pub(crate) use scenario::CaseSamples;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Version {

@@ -5,9 +5,37 @@ use crate::Snapshot;
 use crate::config::{Candidate, Graph, Health, Sample};
 use crate::generation::{CompareError, Observation, Scenario, Summary};
 use crate::policy::{CaptureError, Policy};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 pub(super) type Samples<'a> = BTreeMap<&'a str, &'a Observation<'a>>;
+
+// One complete input per case. Both v1 runtimes can borrow the same
+// revision, while v2-only cases never allocate an owned health map.
+pub(crate) struct CaseSamples<'a> {
+    observations: Samples<'a>,
+    v1: OnceCell<Health>,
+}
+
+impl<'a> CaseSamples<'a> {
+    pub(crate) fn new(observations: Samples<'a>) -> Self {
+        Self {
+            observations,
+            v1: OnceCell::new(),
+        }
+    }
+
+    fn health(&self) -> &Health {
+        self.v1.get_or_init(|| Health {
+            revision: 1,
+            samples: self
+                .observations
+                .iter()
+                .map(|(&id, s)| (id.to_owned(), Sample { at: s.at, up: s.up }))
+                .collect(),
+        })
+    }
+}
 
 enum Engine<'a> {
     V1 {
@@ -53,23 +81,16 @@ impl Prepared<'_> {
     pub(crate) fn explain(
         &self,
         case: &Scenario<'_>,
-        samples: &Samples<'_>,
+        samples: &CaseSamples<'_>,
         index: usize,
     ) -> Result<Summary, CompareError> {
         use CompareError::{InvalidPlan, UnusableDefault};
         match &self.0 {
             Engine::V1 { policy, .. } => {
                 // A fresh runtime gives every case its own independent timeline.
-                let health = Health {
-                    revision: 1,
-                    samples: samples
-                        .iter()
-                        .map(|(&id, s)| (id.to_owned(), Sample { at: s.at, up: s.up }))
-                        .collect(),
-                };
                 let snapshot = policy
                     .runtime()
-                    .capture_checked(health, || case.now)
+                    .capture_checked(samples.health(), || case.now)
                     .map_err(|error| match error {
                         CaptureError::Invalid(_) => InvalidPlan,
                         CaptureError::UnusableDefault(_) => UnusableDefault(index),
@@ -79,11 +100,40 @@ impl Prepared<'_> {
             }
             Engine::V2(plan) => {
                 let result = plan
-                    .explain(case.target, case.now, samples)
+                    .explain(case.target, case.now, &samples.observations)
                     .map_err(|_| InvalidPlan)?
                     .ok_or(UnusableDefault(index))?;
                 Ok(Summary::from_outcome(result))
             }
         }
     }
+}
+
+#[test]
+fn only_v1_materializes_health_and_borrows_it_again_in_the_same_case() {
+    let target = crate::Target::parse("host", "test.example").unwrap();
+    let case = Scenario {
+        target: &target,
+        now: 1,
+        observations: &[Observation {
+            route: "r",
+            at: 1,
+            up: true,
+            latency_ms: None,
+        }],
+    };
+    let samples = CaseSamples::new(BTreeMap::from([("r", &case.observations[0])]));
+    let v2 = Imported::parse(b"wayvex 2 1 0\ncandidate r route 1 up\ngroup g first r\ndefault g")
+        .unwrap();
+    v2.prepare().unwrap().explain(&case, &samples, 0).unwrap();
+    assert!(samples.v1.get().is_none());
+
+    let v1 =
+        Imported::parse(b"wayvex 1 1 0\ncandidate r route 1 up\ngroup g r\ndefault g").unwrap();
+    let plan = v1.prepare().unwrap();
+    plan.explain(&case, &samples, 0).unwrap();
+    let first = samples.v1.get().unwrap();
+    assert_eq!(first.revision, 1);
+    plan.explain(&case, &samples, 0).unwrap();
+    assert!(std::ptr::eq(first, samples.health()));
 }

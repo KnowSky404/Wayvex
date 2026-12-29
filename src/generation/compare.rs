@@ -1,7 +1,7 @@
 use super::Generation;
 use crate::{
     Action, Target,
-    import::{Outcome, Version},
+    import::{CaseSamples, Outcome, Version},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -128,7 +128,7 @@ fn validate_samples<'a>(
     index: usize,
     latency: bool,
     is_route: impl Fn(&str) -> bool,
-) -> Result<BTreeMap<&'a str, &'a Observation<'a>>, CompareError> {
+) -> Result<CaseSamples<'a>, CompareError> {
     use CompareError::*;
     let mut samples = BTreeMap::new();
     for sample in case.observations {
@@ -145,7 +145,7 @@ fn validate_samples<'a>(
             return Err(UnsupportedLatency(index));
         }
     }
-    Ok(samples)
+    Ok(CaseSamples::new(samples))
 }
 
 /// Return only changes, in case order. An error discards the entire result.
