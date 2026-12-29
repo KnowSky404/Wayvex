@@ -19,7 +19,7 @@ Fail the check if any prerequisite is unavailable.
    separate empty Cargo home. Restore the proxy cache for these steps.
 2. Follow the [proxy build](README.md#build-and-run) and
    [verification](README.md#verification) instructions, including all
-   three Python suites. Keep the proxy target directory separate.
+   Python suites. Keep the proxy target directory separate.
 3. Run the following two additional checks. The task-count test opens
    sockets, so the ordinary frozen test command skips it. Check that
    exactly one test runs in the first command. Allow several minutes for
@@ -171,3 +171,15 @@ queries cancel during shutdown and active relays drain for two seconds.
 The Rust session test holds 32 requests on one grant, checks the 33rd
 rejection and counts zero live tasks after stop. Require immediate port
 reuse. Keep the original matrix's zero-DNS assertions for legacy routes.
+
+## Alpha.4 replacement and counters
+
+On an isolated Linux host run the following from the repository root.
+
+```sh
+cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored --exact control::tests::shutdown_during_load_drops_the_result_without_waiting
+python3 -B proxy/reload_loopback.py proxy/target/debug/wayvex
+```
+
+Check for exactly one Rust test and all replacement cases. Repeat the
+Python suite with the extracted candidate. See the [contract](../docs/specs/alpha4-runtime.md).

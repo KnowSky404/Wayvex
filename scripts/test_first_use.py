@@ -94,17 +94,21 @@ def trial(candidate, previous, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("alpha3", type=Path)
-    parser.add_argument("alpha2", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("previous", type=Path)
     args = parser.parse_args()
     try:
-        require(not args.alpha3.samefile(args.alpha2), "distinct builds required")
-        for binary, version in [(args.alpha3, b"0.2.0-alpha.3"), (args.alpha2, b"0.2.0-alpha.2")]:
+        require(not args.candidate.samefile(args.previous), "distinct builds required")
+        versions = []
+        for binary in (args.candidate, args.previous):
             result = subprocess.run([binary.resolve(), "--version"], capture_output=True, timeout=TIMEOUT)
-            require((result.returncode, result.stdout, result.stderr) == (0, version + b"\n", b""),
-                    "unexpected binary version")
+            require(result.returncode == 0 and not result.stderr, "version check")
+            versions.append(result.stdout)
+        require(versions in ([b"0.2.0-alpha.4\n", b"0.2.0-alpha.3\n"],
+                             [b"0.2.0-alpha.3\n", b"0.2.0-alpha.2\n"]),
+                "unexpected binary version")
         with tempfile.TemporaryDirectory() as directory:
-            trial(args.alpha3.resolve(), args.alpha2.resolve(), Path(directory))
+            trial(args.candidate.resolve(), args.previous.resolve(), Path(directory))
     except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
         parser.exit(1, f"A67 failed: {error if isinstance(error, RuntimeError) else type(error).__name__}\n")
     print("A67 passed")

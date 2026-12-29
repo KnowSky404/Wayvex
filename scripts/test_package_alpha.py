@@ -65,7 +65,7 @@ class Alpha(unittest.TestCase):
         first = package.manifest("proxy/Cargo.lock")["package"][0]
         (folder / (first["name"] + "-" + first["version"] + ".crate")).write_bytes(b"broken")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-            package.prepare_cache(self.directory, self.directory / "out", "0.2.0-alpha.3")
+            package.prepare_cache(self.directory, self.directory / "out", "0.2.0-alpha.4")
 
     def test_proxy_version_must_match(self):
         with self.assertRaisesRegex(ValueError, "proxy lock mismatch"):
