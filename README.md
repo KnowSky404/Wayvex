@@ -315,10 +315,30 @@ merge of those commits. Stop on conflicts or stale refs.
 Run every [pinned Rust check](#build-and-verify) and the [release preflight](docs/releases.md#read-only-preflight)
 on that tree locally. Record base, head, candidate SHA, tree and results.
 Require independent local review of the candidate and passing remote code
-and security reviews covering this exact change against this base. Check
+and security reviews, subject to the [review fallback](#review-fallback).
+Cover this exact change against this base. Check
 these identities again before merge. If inputs change, rebuild, retest
 and refresh review evidence. No PR Actions run is expected or required.
 Block integration on unresolved failures, missing required evidence or
 unsatisfied external gates. Record each ID as pass, fail or pending with evidence, tested
 revision, reviewer and scope. Include remaining gates and Owner actions
 in the handoff. A second pass by the author cannot satisfy independent review.
+
+### Review fallback
+
+Use hosted code and security reviews by default. When a service reports
+that it could not execute a review, or a documented outage or unavailable
+integration prevents it from starting, replace only that missing review
+with an independent local assessment of the same scope. Check the actual
+review text, inline threads and required checks. A failed summary alone
+does not establish an outage. A pending review, substantive rejection,
+unresolved finding or required GitHub check still blocks integration.
+
+Record the PR, execution failure, base and head IDs, candidate and tree,
+reviewer, code and security conclusions, test results and remaining risks
+in the integration handoff. An independent reviewer may cover both scopes
+when qualified. Author self-review and test counts alone are insufficient.
+Keep the existing risk-specific reviews, checks and approval requirements.
+Repeat verification after any input change. Do not alter branch protections.
+When hosted review resumes, use it again. Revert this policy change to
+restore mandatory hosted reviews. Release and deployment remain separate.

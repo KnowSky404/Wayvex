@@ -58,9 +58,11 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   Record results, findings, fixes, commits and blockers. Before every merge,
   run the pinned Rust checks above and the full [release preflight](docs/releases.md#read-only-preflight)
   locally in Codex Cloud on the [verified integration candidate](README.md#assign-and-integrate).
-  Require independent local review and passing remote code and security
-  reviews for that exact base and head. PR Actions runs are neither automatic
-  nor required. Never waive failures, missing evidence or enforced checks.
+  Require independent local review and code and security coverage for that
+  exact base and head. If a hosted reviewer fails to execute or cannot start,
+  use the [review fallback](README.md#review-fallback). Never override an
+  actionable finding, failed test, pending review or enforced check.
+  PR Actions runs are neither automatic nor required.
 - R0 docs need relevant checks. R1 small changes need scoped tests.
   R2 features need the affected suite, CLI acceptance and rollback notes.
   Review security implications at every level. R3 trust or critical CI changes
