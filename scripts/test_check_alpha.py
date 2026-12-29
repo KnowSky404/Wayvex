@@ -1,0 +1,125 @@
+"""Offline Alpha record CLI checks with inert binaries in disposable SHA-256 repos."""
+
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from package_alpha import digest, document
+from test_recheck_build import ARGS, LOCAL, MANIFEST, inert
+import test_report_build as baseline
+
+
+SCRIPT = Path(__file__).resolve().with_name("check_alpha.py")
+SOURCES = ("Cargo.toml", "Cargo.lock", "proxy/Cargo.toml", "proxy/Cargo.lock",
+           "LICENSE", "rust-toolchain.toml")
+
+
+class AlphaRecord(unittest.TestCase):
+    git = baseline.ReportTests.git
+
+    def setUp(self):
+        baseline.ReportTests.setUp(self)
+        (self.root / "proxy").mkdir()
+        (self.root / "Cargo.toml").write_text(MANIFEST)
+        self.lock.write_text("version = 4\n" + LOCAL)
+        (self.root / "proxy/Cargo.toml").write_text(MANIFEST.replace("wayvex", "wayvex-proxy"))
+        (self.root / "proxy/Cargo.lock").write_text(LOCAL + LOCAL.replace("wayvex", "wayvex-proxy"))
+        (self.root / "LICENSE").write_text("fixture")
+        self.git("add", *SOURCES)
+        self.git("commit", "-m", "synthetic Alpha inputs")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.package = self.root / "PRIVATE"
+        (self.package / "source/proxy").mkdir(parents=True)
+        for name in SOURCES:
+            (self.package / "source" / name).write_bytes((self.root / name).read_bytes())
+        (self.package / "offline").mkdir()
+        self.binaries = {}
+        for name, kind in (("wayvex", 2), ("offline/wayvex", 3)):
+            path = self.package / name
+            path.write_bytes(inert(kind=kind))
+            path.chmod(0o700)
+            self.binaries[name] = digest(path.read_bytes())
+        self.record = dict(tree=self.git("rev-parse", "HEAD^{tree}"), target=ARGS[1],
+                           version=ARGS[2], binaries=self.binaries, rustc=["fixture"])
+        self.build = self.package / "BUILD.json"
+        self.build.write_bytes(document(self.record))
+
+    def check(self, *args, status=1):
+        result = subprocess.run(
+            [sys.executable, "-B", SCRIPT, *(args or (self.package, self.commit))],
+            cwd=self.root, env=self.env, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        self.assertEqual(result.stdout, b"Alpha build record matches\n" if not status else b"")
+        if status == 2:
+            self.assertNotIn(b"PRIVATE", result.stderr)
+        else:
+            self.assertEqual(result.stderr, b"Alpha build record mismatch\n" if status else b"")
+
+    def test_committed_inputs_and_cli_contract(self):
+        self.lock.write_bytes(b"uncommitted")
+        self.check(status=0)
+        self.check(self.package, status=2)
+        self.check(self.package, self.commit, "PRIVATE", status=2)
+        self.check(self.package, "--PRIVATE", status=2)
+        for ref in ("HEAD", self.commit.upper(), self.record["tree"]):
+            self.check(self.package, ref)
+
+    def test_record_format_and_claims(self):
+        raw = self.build.read_bytes()
+        for data in (b"PRIVATE", b"[]\n", raw[:-1], raw.replace(b"{", b'{ "tree": null,', 1),
+                     document(dict(self.record, extra=float("nan"))),
+                     document(dict(self.record, extra="x" * 4096))):
+            self.build.write_bytes(data)
+            self.check()
+        for change in (dict(tree="0" * 64), dict(target="aarch64-unknown-linux-gnu"),
+                       dict(version=ARGS[2] + ".other"), dict(binaries=None),
+                       dict(binaries={"wayvex": self.binaries["wayvex"]}),
+                       dict(binaries=dict(self.binaries, extra="0" * 64))):
+            with self.subTest(change=change):
+                self.build.write_bytes(document(dict(self.record, **change)))
+                self.check()
+
+    def test_swapped_identical_and_wrong_machine_binaries(self):
+        proxy = self.package / "wayvex"
+        offline = self.package / "offline/wayvex"
+        proxy.write_bytes(inert(kind=3))
+        offline.write_bytes(inert(kind=2))
+        self.check()
+        for data in (inert(kind=3), inert(machine=183)):
+            offline.write_bytes(data)
+            self.binaries.update({name: digest((self.package / name).read_bytes())
+                                  for name in self.binaries})
+            self.build.write_bytes(document(self.record))
+            self.check()
+
+    def test_record_with_a_second_hard_link_is_rejected(self):
+        (self.root / "alias").hardlink_to(self.build)
+        self.check()
+
+    def test_non_executable_and_linked_inputs(self):
+        (self.package / "wayvex").chmod(0o600)
+        self.check()
+        (self.package / "wayvex").chmod(0o700)
+        for name in ("BUILD.json", "wayvex", "offline", "source/Cargo.lock"):
+            with self.subTest(name=name):
+                path = self.package / name
+                saved = path.rename(self.root / "saved")
+                path.symlink_to(saved)
+                self.check()
+                path.unlink()
+                saved.rename(path)
+
+    def test_each_fixed_source_must_match(self):
+        for name in SOURCES:
+            with self.subTest(name=name):
+                path = self.package / "source" / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"PRIVATE")
+                self.check()
+                path.write_bytes(original)
+
+
+if __name__ == "__main__":
+    unittest.main()
