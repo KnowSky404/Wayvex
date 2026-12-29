@@ -202,8 +202,13 @@ class AlphaRecord(unittest.TestCase):
                 path = self.package / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(name.split("/", 2)[2].encode())
-        (self.package / "notices/rust").mkdir()
-        (self.package / "notices/rust/COPYRIGHT").write_text("review separately")
+        self.rust = self.package / "notices/rust"
+        self.docs = self.root / "PRIVATE-docs"
+        for folder in (self.rust, self.docs):
+            (folder / "licenses").mkdir(parents=True)
+            for name in ("COPYRIGHT-library.html", "licenses/A.txt", "licenses/B.txt"):
+                (folder / name).write_text(name)
+        (self.docs / "index.html").write_text("not packaged")
         for source in RUST:
             path = self.package / "source" / source
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -225,6 +230,42 @@ class AlphaRecord(unittest.TestCase):
         self.record["native"] = {self.native.name: digest(self.native.read_bytes())}
         self.build.write_bytes(document(self.record))
         return self.package, self.commit, "--build", self.root, output
+
+    def test_rust_docs_are_optional_with_or_without_build(self):
+        build = self.second_build()
+        for args in (build[:2], build):
+            self.check(*args, "--rust-docs", self.docs, status=0)
+        (self.rust / "COPYRIGHT-library.html").write_text("PRIVATE")
+        for args in (build[:2], build):
+            self.check(*args, status=0)
+            self.check(*args, "--rust-docs", self.docs)
+
+    def test_rust_docs_require_exact_nonempty_license_inventory(self):
+        args = (*self.second_build()[:2], "--rust-docs", self.docs)
+        for extra in (self.rust / "licenses/extra.txt", self.rust / "index.html"):
+            extra.write_text("PRIVATE")
+            self.check(*args)
+            extra.unlink()
+        for name in ("A.txt", "B.txt"):
+            (self.rust / "licenses" / name).unlink()
+            self.check(*args)
+            (self.docs / "licenses" / name).unlink()
+        self.check(*args)
+
+    def test_rust_docs_cannot_be_indirect_or_self_verified(self):
+        args = (*self.second_build()[:2], "--rust-docs")
+        self.check(*args, status=2)
+        alias = self.root / "alias"
+        alias.symlink_to(self.docs)
+        for path in (alias, self.rust, self.docs / "licenses/.."):
+            self.check(*args, path)
+        notice = self.rust / "licenses/A.txt"
+        notice.unlink()
+        notice.symlink_to(self.docs / "licenses/A.txt")
+        self.check(*args, self.docs)
+        notice.unlink()
+        notice.hardlink_to(self.docs / "licenses/A.txt")
+        self.check(*args, self.docs)
 
     def test_second_build_rechecks_nested_notice_bytes_and_inventory(self):
         args = self.second_build()

@@ -116,8 +116,10 @@ tar -xzf "$work/first-out/$name.tar.gz" -C "$work/check"
 candidate="$work/check/$name"
 (cd "$candidate" && sha256sum --check --strict SHA256SUMS)
 python3 -B scripts/test_check_alpha.py
+sysroot=$(rustc --print sysroot)
 python3 -B scripts/check_alpha.py "$candidate" "${CANDIDATE:?}" \
-  --build "$work/other" "$work/second-out"
+  --build "$work/other" "$work/second-out" \
+  --rust-docs "${sysroot:?}/share/doc/rust"
 cmp "$candidate/wayvex" "$work/first-out/target/release/wayvex"
 cmp "$candidate/offline/wayvex" "$work/first-out/offline/release/wayvex"
 version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate/BUILD.json")
@@ -148,7 +150,7 @@ BUILD.json to match the single provider archive under the second build's
 It reads the two Cargo `wayvex.d` files to check the exact inventory
 under `source/` and compares each Rust file with the reviewed Git tree.
 This assumes the pinned build's single-line dep-info format. Without
-`--build` only the records, fixed files and packaged binaries are checked.
+either option only the records, fixed files and packaged binaries are checked.
 
 Keep the second output's `cache/` for `--build`. For every locked crate,
 including inactive ones, the checker verifies the cached archive digest
@@ -160,11 +162,19 @@ separately.
 For each crate marked as built, the checker compares the sorted notice
 list and packaged files with the cached originals, including nested notices such as
 fiat-crypto. Each packaged crate notice must be a regular file with one
-link. Inactive crates must list no notices. Only the Rust
-toolchain subtree `notices/rust/` is excluded from the notice inventory.
+link. Inactive crates must list no notices. The Rust toolchain subtree
+`notices/rust/` is checked separately.
+
+With `--rust-docs`, the checker compares the complete packaged Rust notice
+inventory and file digests with `COPYRIGHT-library.html` and `licenses/*.txt`
+in the supplied directory. Use the complete, independently verified toolchain
+outside the package. Use a path without symlinks or `..` components.
+This option also works without a second build. If omitted, check the Rust
+notices manually. On mismatch, keep both inputs, verify the toolchain
+against the distribution manifest and rebuild in a fresh directory.
 
 Confirm dynamic dependencies, built flags against the actual Cargo build
-graph, Rust toolchain notices and the MPL source offer independently.
+graph and the MPL source offer independently.
 If omitting `--build`, compare the AWS-LC static library hash, license
 declarations and crate notices manually. Record hashes and sizes
 outside the package.
