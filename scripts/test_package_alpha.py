@@ -19,13 +19,14 @@ class Alpha(unittest.TestCase):
     def test_deterministic_archive_and_inventory(self):
         items = {"wayvex": b"a", "offline/wayvex": b"b", "source/src/main.rs": b"c"}
         outputs = []
-        for index, order in enumerate((items.items(), reversed(items.items()))):
+        for index, files in enumerate((items, items, dict(reversed(items.items())))):
             folder = self.directory / str(index)
             folder.mkdir()
             with contextlib.redirect_stdout(io.StringIO()):
-                package.archive(folder, "unit", dict(order))
+                package.archive(folder, "unit", files)
+            self.assertNotIn("SHA256SUMS", files)
             outputs.append((folder / "unit.tar.gz").read_bytes())
-        self.assertEqual(*outputs)
+        self.assertEqual(len(set(outputs)), 1)
         with tarfile.open(fileobj=io.BytesIO(outputs[0])) as tar:
             self.assertEqual(set(tar.getnames()), {"unit/" + f for f in [*items, "SHA256SUMS"]})
             expected = []
@@ -52,10 +53,21 @@ class Alpha(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     alpha_rustc.arguments(invalid, env)
 
-    def test_unsafe_paths(self):
-        for i, name in enumerate(("../escape", "/absolute")):
-            with self.assertRaises(ValueError):
-                package.archive(self.directory, str(i), {name: b""})
+    def test_archive_name_is_one_component(self):
+        for name in ("", ".", "..", "nested/name", "name\n", "a\\b"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                package.archive(self.directory, name, {"wayvex": b"a"})
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_invalid_inventory_leaves_no_archive(self):
+        for path in ("", "-", ".", "../escape", "/absolute", "a//b", "a/./b", "a/",
+                     "a\\b", "a\nb", "a\rb", "a\0b", "wayvex/sub",
+                     "SHA256SUMS", "SHA256SUMS/sub"):
+            with self.subTest(path=path):
+                files = {"wayvex": b"binary", path: b"invalid"}
+                with self.assertRaises(ValueError):
+                    package.archive(self.directory, "unit", files)
+                self.assertFalse((self.directory / "unit.tar.gz").exists())
 
     def test_corrupt_cache_stops_before_build(self):
         cache = self.directory / "registry"

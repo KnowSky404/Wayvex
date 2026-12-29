@@ -114,14 +114,25 @@ def dependencies(env, checksums, compiled, files):
 
 
 def archive(destination, name, files):
-    files["SHA256SUMS"] = "".join(
+    require(name and PurePosixPath(name).name == name and name != ".."
+            and name.isprintable() and "\\" not in name, "invalid archive name")
+    require("SHA256SUMS" not in files, "reserved checksum path")
+    # Every path must identify one regular file in both USTAR and sha256sum.
+    for path in files:
+        entry = PurePosixPath(path)
+        require(path != "-" and entry.parts and not entry.is_absolute() and ".." not in entry.parts
+                and str(entry) == path and path.isprintable() and "\\" not in path,
+                "unsafe archive path")
+        require(all(str(parent) not in files and str(parent) != "SHA256SUMS"
+                    for parent in entry.parents), "conflicting archive paths")
+
+    checksums = "".join(
         f"{digest(data)}  {path}\n" for path, data in sorted(files.items())).encode()
+    files = {**files, "SHA256SUMS": checksums}
     output = destination / (name + ".tar.gz")
     with output.open("xb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as stream:
         with tarfile.open(mode="w|", fileobj=stream, format=tarfile.USTAR_FORMAT) as bundle:
             for path, data in sorted(files.items()):
-                require(not path.startswith("/") and ".." not in PurePosixPath(path).parts,
-                        "unsafe archive path")
                 entry = tarfile.TarInfo(f"{name}/{path}")
                 entry.mode = 0o755 if path in BINARIES else 0o644
                 entry.size = len(data)
