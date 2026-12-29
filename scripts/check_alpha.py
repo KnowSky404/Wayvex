@@ -81,7 +81,9 @@ def check_notices(package, registry, output):
         originals = dict(notices(cache, key))
         require(originals and sorted(originals) == entry["notices"], "notice list mismatch")
         for name, data in originals.items():
-            require(artifact(package / name)["sha256"] == digest(data), "notice mismatch")
+            path = package / name
+            require(path.lstat().st_nlink == 1 and artifact(path)["sha256"] == digest(data),
+                    "notice mismatch")
             paths.add(Path(name))
     require(paths, "missing crate notices")
     # Rust toolchain notices are reviewed separately.

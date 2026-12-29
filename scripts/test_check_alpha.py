@@ -236,6 +236,9 @@ class AlphaRecord(unittest.TestCase):
         nested.write_bytes(b"PRIVATE")
         self.check(*args)
         saved.replace(nested)
+        saved.hardlink_to(nested)
+        self.check(*args)
+        saved.unlink()
         extra = self.package / "notices" / unused / "NOTICE"
         extra.parent.mkdir()
         extra.write_bytes(b"NOTICE")

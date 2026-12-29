@@ -125,7 +125,8 @@ Keep the second output's `cache/` for `--build`. For each crate marked
 as built, the checker verifies the cached archive digest before reading
 its notice files. It compares the sorted list in REGISTRY.json and the
 packaged files with those originals, including nested notices such as
-fiat-crypto. Inactive crates must list no notices. Only the Rust
+fiat-crypto. Each packaged crate notice must be a regular file with one
+link. Inactive crates must list no notices. Only the Rust
 toolchain subtree `notices/rust/` is excluded from the notice inventory.
 
 Confirm dynamic dependencies, built flags against the actual Cargo build
