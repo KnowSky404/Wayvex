@@ -96,11 +96,12 @@ class DnsFixture(AuthFixture):
         client.sendall(request(dest or self.dest, True) + BODY)
         return client
 
-    def socks(self):
+    def socks(self, command=1):
         client = self.client()
         client.sendall(b"\x05\x01\x00")
         expect(client, b"\x05\x00")
-        client.sendall(b"\x05\x01\x00" + address(*self.dest) + BODY)
+        early = BODY if command == 1 else b""
+        client.sendall(bytes([5, command, 0]) + address(*self.dest) + early)
         return client
 
     def tunnel(self, client, endpoint):
@@ -116,6 +117,17 @@ class Grants(DnsFixture):
     def setUp(self):
         super().setUp()
         self.bind_dns("::1")
+
+    def test_bind_and_udp_associate_rejected_before_dns_or_dial(self):
+        # Use the same granted name and port as CONNECT, with a cold cache.
+        for listener in ("socks5", "socks5h", "mixed"):
+            for outlet in (None, "socks5"):
+                self.start_dns(["127.0.0.1"], listener, outlet)
+                for command in (2, 3):
+                    with self.subTest(listener=listener, outlet=outlet, command=command):
+                        with self.socks(command) as client:
+                            expect(client, b"\x05\x07\x00\x01" + bytes(6))
+                self.verify(0)
 
     def test_order_hit_expiry_changed_address_and_zero_ttl(self):
         first, second = "127.0.0.1", "127.0.0.2"

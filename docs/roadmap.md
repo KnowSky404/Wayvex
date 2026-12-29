@@ -31,7 +31,7 @@ to expand network access, merge changes or publish releases.
 | Alpha.4 | Replace configuration safely and inspect session state | Invalid replacements preserve the active generation. Revoked grants cannot survive through caches. Test draining and recovery. |
 | Alpha.5 | [Hold wider network exposure](specs/alpha5-boundaries.md) | Keep owned loopback only. Require separate review of authentication, DNS, final destinations and recovery before expansion. |
 | Alpha.6 | [Replay choices as health changes](specs/alpha6-health.md) | Test stale signals, outages, recovery and bounded failover. |
-| Alpha.7 | Evaluate UDP and additional protocols | Require a demonstrated need, separate contract, security review and isolated interoperability tests for each. |
+| Alpha.7 | [Hold UDP and VLESS over REALITY pending evidence](specs/alpha7-proposals.md) | Require a demonstrated need, separate contract, security review and isolated interoperability tests for each. |
 | Alpha.8 | Integrate with a local client | Test management access controls, versioned imports, migration and rollback. |
 | Beta.1 | Complete controlled trials | Complete [three independent first-use trials](https://github.com/KnowSky404/Wayvex/issues/81) with consent. Measure latency, resource limits and recovery under load. Triage trial failures. |
 | Beta.2 | Install and upgrade on qualified platforms | Publish results per platform for clean installation, upgrade and rollback. |
