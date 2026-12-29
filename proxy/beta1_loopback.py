@@ -13,7 +13,7 @@ CAPACITY = 32
 ROUNDS = 100
 
 
-class Trial(Controls):
+class Workload(Controls):
     def resources(self):
         proc = Path("/proc") / str(self.pid)
         fields = {}
@@ -38,6 +38,8 @@ class Trial(Controls):
         for index, (client, _) in enumerate(pairs):
             self.assertEqual(receive(client, 64), bytes([index]) * 64)
 
+
+class Trial(Workload):
     def measure(self, pairs):
         for _ in range(5):
             self.exchange(pairs)

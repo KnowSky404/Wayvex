@@ -81,6 +81,33 @@ cleanup checks. Proxy descriptors went from 10 to 74 and back to 10.
 The highest observed high-water mark was 3,660 KiB. Batch completion
 varied across runs. Host scheduling can affect it. Do not infer a speed ranking.
 
+## Optional recovery checks
+
+Run separately from the seven standard suites and Beta.1 timing runs.
+Use the trusted, isolated Linux host from B1 and only owned synthetic
+loopback peers. Set `binary` to the freshly built proxy, then repeat with
+the verified archive's proxy.
+
+```sh
+python3 -B proxy/recovery_loopback.py "$binary" -f
+```
+
+This runs both cases. Append one test name after `-f` to run it alone.
+
+- **R1** `Recovery.test_repeated_recovery` runs 128 cycles at the 32-session
+  limit with active and pending connections. Check overflow, preservation
+  of active tunnels after an invalid reload, revocation, denial and
+  recovery. Verify admission and descriptor counts.
+- **R2** `Recovery.test_idle_is_per_session` runs 16 periods of 33 seconds
+  with 16 active and 16 silent tunnels. Reject a reload at 16 seconds.
+  At 24 seconds both sets must remain open. At 33 seconds only silent
+  tunnels should have expired. Allow the existing two-second counter
+  polling window at each checkpoint. Accept a valid reload and reconnect.
+
+Require exit zero and one JSON line per successful case with the binary
+SHA-256, duration, cycles and admissions. Keep these results separate
+from the latency table above.
+
 ## B3 · trial readiness and outstanding work
 
 The archive and current debug binary each passed the seven existing
