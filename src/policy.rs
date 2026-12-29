@@ -1,4 +1,4 @@
-use crate::config::{Candidate, Graph, Health, Target};
+use crate::config::{Candidate, Graph, Health, Rule, Target};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, btree_map::Entry};
 
@@ -66,6 +66,12 @@ pub struct Decision<'a> {
     pub candidate: &'a str,
     pub action: Action,
     pub reason: &'static str,
+}
+
+impl Graph {
+    pub(crate) fn first_match(&self, target: &Target) -> Option<&Rule> {
+        self.rules.iter().find(|r| &r.target == target)
+    }
 }
 
 impl<'a> Policy<'a> {
@@ -243,7 +249,10 @@ impl<'a> Snapshot<'a> {
     }
 
     pub fn explain(&self, target: &Target) -> Decision<'_> {
-        let matched = self.graph.rules.iter().find(|r| &r.target == target);
+        self.explain_match(self.graph.first_match(target))
+    }
+
+    pub(crate) fn explain_match<'s>(&'s self, matched: Option<&'s Rule>) -> Decision<'s> {
         let group = matched.map_or(self.graph.default.as_str(), |r| r.group.as_str());
         let choice = self.choices[group];
         Decision {
