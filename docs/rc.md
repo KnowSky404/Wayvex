@@ -41,7 +41,9 @@ cargo test --frozen --target-dir proxy/target --manifest-path proxy/Cargo.toml -
 
 Use owned loopback for the last command. Compare the shared CLI tests
 across revisions. Run the complete [loopback matrix](../proxy/ACCEPTANCE.md)
-on the baseline. For a release, repeat with the exact packaged binary.
+on the baseline. For a release, [run the shared CLI suites on both packaged
+executables](releases.md#test-the-packaged-cli) and repeat the loopback
+matrix with the exact packaged proxy.
 
 - [RC1 and RC2](releases.md#recover-from-a-failed-upgrade) passed with
   debug builds from `2691155` (same runtime), `9ae8a7c` and `658aa38`. Both
