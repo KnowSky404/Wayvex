@@ -152,9 +152,16 @@ fn select(mode: Mode<'_>, members: &[&str], children: &[&Choice]) -> Result<Choi
     Ok(child)
 }
 
+// Resolve each membership once, preserving declaration order across frames.
+struct Topology {
+    order: Vec<usize>,
+    children: Vec<Vec<usize>>,
+}
+
 // Resolve forward references only after B04 has rejected ambiguous declarations.
-fn evaluation_order(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Vec<usize>, ErrorKind> {
+fn resolve(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Topology, ErrorKind> {
     let mut order = Vec::with_capacity(body.rows.len());
+    let mut children = vec![Vec::new(); body.rows.len()];
     let mut pending = vec![0; body.rows.len()];
     let mut parents = vec![Vec::new(); body.rows.len()];
     let mut ready = Vec::new();
@@ -168,6 +175,7 @@ fn evaluation_order(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Vec<
                     return Err(InvalidGraph);
                 }
                 let mut seen = BTreeSet::new();
+                children[index].reserve_exact(members.len());
                 for &member in members {
                     let child = *ids.get(member).ok_or(InvalidGraph)?;
                     if !seen.insert(child) {
@@ -185,6 +193,7 @@ fn evaluation_order(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Vec<
                         return Err(InvalidGraph);
                     }
                     parents[child].push(index);
+                    children[index].push(child);
                 }
                 pending[index] = members.len();
             }
@@ -204,20 +213,19 @@ fn evaluation_order(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Vec<
     if pending.iter().any(|&n| n != 0) {
         return Err(InvalidGraph);
     }
-    Ok(order)
+    Ok(Topology { order, children })
 }
 
 // Ordinary imports read file observations. A scenario supplies a complete
 // replacement, including missing entries, without mutating the parsed body.
 fn evaluate(
     body: &Body<'_>,
-    ids: &BTreeMap<&str, usize>,
-    order: &[usize],
+    topology: &Topology,
     now: u64,
     samples: Option<&super::scenario::Samples<'_>>,
 ) -> Result<Vec<Option<Choice>>, ErrorKind> {
     let mut choices = vec![None; body.rows.len()];
-    for &index in order {
+    for &index in &topology.order {
         let choice = match &body.rows[index].item {
             Item::Candidate { id, value } => {
                 let replacement;
@@ -236,9 +244,9 @@ fn evaluate(
                 Choice::leaf(index, candidate, now, body.max_age)?
             }
             Item::Group { mode, members, .. } => {
-                let children = members
+                let children = topology.children[index]
                     .iter()
-                    .map(|id| choices[ids[id]].as_ref().ok_or(InvalidGraph))
+                    .map(|&child| choices[child].as_ref().ok_or(InvalidGraph))
                     .collect::<Result<Vec<_>, _>>()?;
                 select(*mode, members, &children)?
             }
@@ -295,8 +303,8 @@ impl Plan {
             return Err(ImportError::new(InvalidGraph));
         };
         let default = ids[group];
-        let order = evaluation_order(&body, &ids).map_err(ImportError::new)?;
-        let choices = evaluate(&body, &ids, &order, body.now, None).map_err(ImportError::new)?;
+        let topology = resolve(&body, &ids).map_err(ImportError::new)?;
+        let choices = evaluate(&body, &topology, body.now, None).map_err(ImportError::new)?;
         if !choices[default].as_ref().is_some_and(Choice::available) {
             return Err(ImportError::new(InvalidGraph));
         }
@@ -356,7 +364,7 @@ pub(super) struct ScenarioPlan<'a> {
     plan: &'a Plan,
     body: Body<'a>,
     ids: BTreeMap<&'a str, usize>,
-    order: Vec<usize>,
+    topology: Topology,
 }
 
 impl<'a> ScenarioPlan<'a> {
@@ -370,12 +378,12 @@ impl<'a> ScenarioPlan<'a> {
                 _ => None,
             })
             .collect();
-        let order = evaluation_order(&body, &ids)?;
+        let topology = resolve(&body, &ids)?;
         Ok(Self {
             plan,
             body,
             ids,
-            order,
+            topology,
         })
     }
 
@@ -397,7 +405,7 @@ impl<'a> ScenarioPlan<'a> {
         now: u64,
         samples: &super::scenario::Samples<'_>,
     ) -> Result<Option<Outcome<'_>>, ErrorKind> {
-        let choices = evaluate(&self.body, &self.ids, &self.order, now, Some(samples))?;
+        let choices = evaluate(&self.body, &self.topology, now, Some(samples))?;
         let fallback = choices[self.plan.default].as_ref().ok_or(InvalidGraph)?;
         Ok(fallback
             .available()
