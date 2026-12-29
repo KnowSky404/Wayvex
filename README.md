@@ -231,6 +231,13 @@ Use [`wayvex::import`](src/import.rs) to validate up to 1 MiB of v1 or
 CIDR matching, explicit member selection, synthetic latency and structural
 warnings. The CLI and `Document` still accept v1 only.
 
+For v2, check `ImportError::kind()` first. Only `InvalidReferences` carries
+diagnostics. Use the one-based line and field to locate each problem.
+When present, `related_line()` points to the original declaration for a
+duplicate ID or the declaration of the wrong kind. After a successful
+import, check `Imported::warnings()` for unreachable groups and shadowed
+rules. Report the fixed labels and locations without logging input text.
+
 Create a `Store` from an `Imported` value. Keep an active handle while
 querying its view. A failed replacement preserves the previous configuration.
 Existing handles continue to describe their original input even after a

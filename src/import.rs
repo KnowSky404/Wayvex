@@ -112,6 +112,33 @@ impl Imported {
     }
 
     /// Dispatch explicitly. The 1 MiB limit applies to this API only.
+    ///
+    /// A v2 default must name a group. Here the error points from the
+    /// default on line 5 to the candidate it names on line 2.
+    ///
+    /// ```
+    /// use wayvex::import::{ErrorKind, Imported};
+    ///
+    /// let input = "wayvex 2 0 0\n\
+    ///              candidate stop reject\n\
+    ///              group safe first stop\n\
+    ///              group spare first stop\n\
+    ///              default stop";
+    /// let Err(error) = Imported::parse(input.as_bytes()) else {
+    ///     panic!("expected a group reference error");
+    /// };
+    /// assert_eq!(error.kind(), ErrorKind::InvalidReferences);
+    /// let finding = &error.diagnostics()[0];
+    /// assert_eq!(finding.code(), "invalid_reference");
+    /// assert_eq!((finding.line(), finding.field()), (5, "group"));
+    /// assert_eq!(finding.related_line(), Some(2));
+    ///
+    /// // Correct the default. The unused group is now a warning.
+    /// let fixed = input.replace("default stop", "default safe");
+    /// let policy = Imported::parse(fixed.as_bytes()).unwrap();
+    /// let warning = &policy.warnings()[0];
+    /// assert_eq!((warning.line(), warning.code()), (4, "unreachable_group"));
+    /// ```
     pub fn parse(bytes: &[u8]) -> Result<Self, ImportError> {
         use ErrorKind::*;
         if bytes.len() > 1_048_576 {
