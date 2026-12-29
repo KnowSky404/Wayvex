@@ -1,6 +1,6 @@
 # D5 · unsigned Linux candidate
 
-This procedure packages the [second Alpha](ALPHA.md). The default build
+This procedure packages the [third Alpha](ALPHA.md). The default build
 is still offline. Cargo builds the explicit proxy separately with the
 same version. Run the [release preflight](../docs/releases.md#read-only-preflight)
 and verify the full Git SHA-256 IDs first. Stop on stale refs, failing
@@ -38,7 +38,7 @@ git worktree add --detach "$work/first" "${CANDIDATE:?}"
 git worktree add --detach "$work/other" "$CANDIDATE"
 (cd "$work/first" && python3 -B scripts/package_alpha.py "${CACHE:?}" "$work/first-out")
 (cd "$work/other" && python3 -B scripts/package_alpha.py "${CACHE:?}" "$work/second-out")
-name=wayvex-0.2.0-alpha.2-x86_64-unknown-linux-gnu
+name=wayvex-0.2.0-alpha.3-x86_64-unknown-linux-gnu
 for file in target/release/wayvex offline/release/wayvex "$name.tar.gz"
 do
   cmp "$work/first-out/$file" "$work/second-out/$file"
@@ -83,7 +83,7 @@ candidate="$work/check/$name"
 cmp "$candidate/wayvex" "$work/first-out/target/release/wayvex"
 cmp "$candidate/offline/wayvex" "$work/first-out/offline/release/wayvex"
 version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate/BUILD.json")
-python3 -B scripts/check_release.py --tag v0.2.0-alpha.2 --artifact-version "$version"
+python3 -B scripts/check_release.py --tag v0.2.0-alpha.3 --artifact-version "$version"
 python3 -B scripts/test_package_alpha.py
 ```
 
@@ -99,6 +99,6 @@ legacy matrix, DNS loopback and DNS matrix Python suites. Repeat with
 the debug build. Run both session tests and the five explicit DNS transport
 tests in the full checkout on owned loopback only. Check help,
 validate and explain on both binaries. Verify that `offline/wayvex`
-rejects `serve`. Follow the [recovery steps](ALPHA.md#recovery-and-source)
+rejects `serve`, `check` and `inspect`. Run the [automated first-use trial](../docs/releases.md#automated-first-use). Follow the [recovery steps](ALPHA.md#recovery-and-source)
 and repeat all affected checks on any changed input. Do not tag, sign,
 publish or deploy as part of this procedure.

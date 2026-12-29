@@ -25,7 +25,9 @@ x86-64 GNU testing. The [Alpha.1 release](https://github.com/KnowSky404/Wayvex/r
 requires a configuration without DNS grants. [Build and verification instructions](proxy/PACKAGING.md)
 cover both the opt-in proxy and the default offline CLI.
 
-See the [preview guide](proxy/ALPHA.md) and [product roadmap](docs/roadmap.md).
+The Alpha.3 candidate adds [offline proxy checks](docs/specs/alpha3-check.md)
+and [decision diagnostics](docs/specs/alpha3-inspect.md) to the opt-in build.
+See the [candidate guide](proxy/ALPHA.md) and [product roadmap](docs/roadmap.md).
 
 ## Build and verify
 

@@ -13,6 +13,13 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
+## Third Alpha candidate
+
+0.2.0-alpha.3 adds check and inspect to the optional proxy CLI. The
+default CLI, existing proxy commands, file grammar and network boundary
+are unchanged. Verify both binaries and retain the published Alpha.2
+configuration and binary for recovery. No tag or publication is implied.
+
 ## Automated first use
 
 A67 · Linux x86-64 GNU · opt-in only. Follow the [package procedure](../proxy/PACKAGING.md)
@@ -108,7 +115,7 @@ even when the source version has not changed. For example, this dry run
 uses the Alpha candidate version and creates no ref.
 
 ```sh
-python3 -B scripts/check_release.py --tag v0.2.0-alpha.2
+python3 -B scripts/check_release.py --tag v0.2.0-alpha.3
 ```
 
 - Use exactly `v<VERSION>` for Git tags. Only tags take the lowercase
@@ -199,7 +206,7 @@ or `target/release/wayvex` in the default native Cargo layout.
 
 ```sh
 python3 -B scripts/test_report_build.py
-python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.2
+python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.3
 ```
 
 The reporter writes one deterministic JSON line to stdout.
@@ -230,7 +237,7 @@ canonical report intact outside the checkout.
 
 ```sh
 python3 -B scripts/test_recheck_build.py
-python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.2 < saved.json
+python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.3 < saved.json
 ```
 
 Exit 0 means the local report still matches byte for byte. The version
