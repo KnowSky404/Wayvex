@@ -265,8 +265,7 @@ class Matrix(AuthFixture):
     def test_ipv6(self):
         self.target = self.enterContext(listen("::1"))
         self.proxy = self.enterContext(listen("::1"))
-        with listen("::1") as reserve:
-            self.listen = reserve.getsockname()
+        self.reserve_listener("::1")
         self.run_family()
 
     def test_rejected_policy_and_credentials(self):
