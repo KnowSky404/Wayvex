@@ -1,6 +1,6 @@
 //! Private bridge from immutable imports to their native offline evaluators.
 
-use super::{Evaluation, Imported, Validated, View, plan::ScenarioPlan, syntax};
+use super::{Evaluation, EvaluationBuffers, Imported, Validated, View, plan::ScenarioPlan, syntax};
 use crate::Snapshot;
 use crate::config::{Candidate, Graph, Health, Sample};
 use crate::generation::{CompareError, Observation, Scenario, Summary};
@@ -70,7 +70,7 @@ impl Imported {
     }
 }
 
-impl Prepared<'_> {
+impl<'a> Prepared<'a> {
     pub(crate) fn is_route(&self, id: &str) -> bool {
         match &self.0 {
             Engine::V1 { graph, .. } => matches!(graph.candidates.get(id), Some(Candidate::Route)),
@@ -79,13 +79,14 @@ impl Prepared<'_> {
     }
 
     pub(crate) fn explain(
-        &mut self,
+        &self,
         case: &Scenario<'_>,
         samples: &CaseSamples<'_>,
         index: usize,
+        buffers: &mut EvaluationBuffers<'a>,
     ) -> Result<Summary, CompareError> {
         use CompareError::{InvalidPlan, UnusableDefault};
-        match &mut self.0 {
+        match &self.0 {
             Engine::V1 { policy, .. } => {
                 // A fresh runtime gives every case its own independent timeline.
                 let snapshot = policy
@@ -100,7 +101,7 @@ impl Prepared<'_> {
             }
             Engine::V2(plan) => {
                 let result = plan
-                    .explain(case.target, case.now, &samples.observations)
+                    .explain(case.target, case.now, &samples.observations, buffers)
                     .map_err(|_| InvalidPlan)?
                     .ok_or(UnusableDefault(index))?;
                 Ok(Summary::from_outcome(result))
@@ -125,15 +126,19 @@ fn only_v1_materializes_health_and_borrows_it_again_in_the_same_case() {
     let samples = CaseSamples::new(BTreeMap::from([("r", &case.observations[0])]));
     let v2 = Imported::parse(b"wayvex 2 1 0\ncandidate r route 1 up\ngroup g first r\ndefault g")
         .unwrap();
-    v2.prepare().unwrap().explain(&case, &samples, 0).unwrap();
+    let mut buffers = EvaluationBuffers::default();
+    v2.prepare()
+        .unwrap()
+        .explain(&case, &samples, 0, &mut buffers)
+        .unwrap();
     assert!(samples.v1.get().is_none());
 
     let v1 =
         Imported::parse(b"wayvex 1 1 0\ncandidate r route 1 up\ngroup g r\ndefault g").unwrap();
-    let mut plan = v1.prepare().unwrap();
-    plan.explain(&case, &samples, 0).unwrap();
+    let plan = v1.prepare().unwrap();
+    plan.explain(&case, &samples, 0, &mut buffers).unwrap();
     let first = samples.v1.get().unwrap();
     assert_eq!(first.revision, 1);
-    plan.explain(&case, &samples, 0).unwrap();
+    plan.explain(&case, &samples, 0, &mut buffers).unwrap();
     assert!(std::ptr::eq(first, samples.health()));
 }

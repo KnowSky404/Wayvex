@@ -428,6 +428,51 @@ fn latency_uses_only_case_measurements_and_changes_outlive_all_inputs() {
 }
 
 #[test]
+fn unequal_latency_pools_keep_each_side_and_case_independent() {
+    let small = V2.replace(
+        "group pool first r",
+        "candidate b route\ngroup pool latency r",
+    );
+    let large = small.replace(
+        "group pool latency r",
+        "candidate c route 100 up 0\ngroup extra first c\ngroup pool latency c b r",
+    );
+    let (left, right) = pair(&small, &large);
+    let target = hit();
+    let both = [
+        observation("r", 100, true, Some(2)),
+        observation("b", 100, true, Some(1)),
+    ];
+    let cases = [
+        case(&target, 100, &both),
+        case(&target, 100, &[]),
+        case(&target, 100, &both[1..]),
+        case(&target, 100, &both[..1]),
+        case(&target, 100, &both),
+    ];
+    let r = (Some("hit"), "pool", Some("r"), Route, "fresh-up");
+    let b = (Some("hit"), "pool", Some("b"), Route, "fresh-up");
+    let none = (
+        Some("hit"),
+        "pool",
+        None,
+        Unavailable,
+        "no-eligible-latency",
+    );
+    for (from, to, expected) in [
+        (&left, &right, [(0, r, b), (2, none, b), (4, r, b)]),
+        (&right, &left, [(0, b, r), (2, b, none), (4, b, r)]),
+    ] {
+        let changes = compare(from, to, &cases).unwrap();
+        let actual: Vec<_> = changes
+            .iter()
+            .map(|c| (c.index(), summary(c.before()), summary(c.after())))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn both_defaults_must_be_usable_on_hits_and_observation_errors_win() {
     let target = hit();
     let measured = [observation("r", 100, true, Some(0))];

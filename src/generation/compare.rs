@@ -1,7 +1,7 @@
 use super::Generation;
 use crate::{
     Action, Target,
-    import::{CaseSamples, Outcome, Version},
+    import::{CaseSamples, EvaluationBuffers, Outcome, Version},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -173,15 +173,17 @@ pub fn compare(
     }
 
     let latency = left.version() == Version::V2 && right.version() == Version::V2;
-    let mut before = left.prepare()?;
-    let mut after = right.prepare()?;
+    let before = left.prepare()?;
+    let after = right.prepare()?;
+    // Each side returns an owned summary before the other reuses the storage.
+    let mut buffers = EvaluationBuffers::default();
     let mut changes = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         let samples = validate_samples(case, index, latency, |id| {
             before.is_route(id) && after.is_route(id)
         })?;
-        let a = before.explain(case, &samples, index);
-        let b = after.explain(case, &samples, index);
+        let a = before.explain(case, &samples, index, &mut buffers);
+        let b = after.explain(case, &samples, index, &mut buffers);
         let (a, b) = (a?, b?);
         if a != b {
             changes.push(Change {
@@ -250,8 +252,9 @@ pub fn replay(
     }
     let input = generation.imported();
     check_budget(input.source_len(), 0, frames.iter().map(|f| f.observations)).map_err(Invalid)?;
-    let mut plan = input.prepare().map_err(Invalid)?;
+    let plan = input.prepare().map_err(Invalid)?;
     let latency = input.version() == Version::V2;
+    let mut buffers = EvaluationBuffers::default();
     let mut steps = Vec::with_capacity(frames.len());
     for (index, frame) in frames.iter().enumerate() {
         let case = Scenario {
@@ -264,7 +267,7 @@ pub fn replay(
         }
         let samples =
             validate_samples(&case, index, latency, |id| plan.is_route(id)).map_err(Invalid)?;
-        let decision = match plan.explain(&case, &samples, index) {
+        let decision = match plan.explain(&case, &samples, index, &mut buffers) {
             Ok(summary) => Some(summary),
             Err(CompareError::UnusableDefault(_)) => None,
             Err(error) => return Err(Invalid(error)),

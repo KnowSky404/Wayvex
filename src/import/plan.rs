@@ -238,7 +238,7 @@ fn resolve(body: &Body<'_>, ids: &BTreeMap<&str, usize>) -> Result<Topology, Err
 }
 
 #[derive(Default)]
-struct Buffers<'a> {
+pub(crate) struct EvaluationBuffers<'a> {
     choices: Vec<Option<Choice>>,
     inputs: Vec<strategy::Member<'a>>,
 }
@@ -250,11 +250,16 @@ fn evaluate<'a>(
     topology: &Topology,
     now: u64,
     scenario: Option<(&Plan, &super::scenario::Samples<'_>)>,
-    buffers: &mut Buffers<'a>,
+    buffers: &mut EvaluationBuffers<'a>,
 ) -> Result<(), ErrorKind> {
-    let Buffers { choices, inputs } = buffers;
-    // Reuse only capacity. No choice from another frame can serve as a child.
-    choices.clear();
+    let EvaluationBuffers { choices, inputs } = buffers;
+    // Drop undersized storage before allocating for a larger second policy.
+    // Otherwise reuse only capacity, never a previous frame's choices.
+    if choices.capacity() < body.rows.len() {
+        *choices = Vec::new();
+    } else {
+        choices.clear();
+    }
     choices.resize(body.rows.len(), None);
     for &index in &topology.order {
         let choice = match &body.rows[index].item {
@@ -333,7 +338,7 @@ impl Plan {
         };
         let default = ids[group];
         let topology = resolve(&body, &ids).map_err(ImportError::new)?;
-        let mut buffers = Buffers::default();
+        let mut buffers = EvaluationBuffers::default();
         evaluate(&body, &topology, body.now, None, &mut buffers).map_err(ImportError::new)?;
         let choices = buffers.choices;
         if !choices[default].as_ref().is_some_and(Choice::available) {
@@ -394,7 +399,6 @@ pub(super) struct ScenarioPlan<'a> {
     body: Body<'a>,
     ids: BTreeMap<&'a str, usize>,
     topology: Topology,
-    buffers: Buffers<'a>,
 }
 
 impl<'a> ScenarioPlan<'a> {
@@ -414,7 +418,6 @@ impl<'a> ScenarioPlan<'a> {
             body,
             ids,
             topology,
-            buffers: Buffers::default(),
         })
     }
 
@@ -431,19 +434,20 @@ impl<'a> ScenarioPlan<'a> {
     }
 
     pub(super) fn explain(
-        &mut self,
+        &self,
         target: &Target,
         now: u64,
         samples: &super::scenario::Samples<'_>,
+        buffers: &mut EvaluationBuffers<'a>,
     ) -> Result<Option<Outcome<'_>>, ErrorKind> {
         evaluate(
             &self.body,
             &self.topology,
             now,
             Some((self.plan, samples)),
-            &mut self.buffers,
+            buffers,
         )?;
-        let choices = &self.buffers.choices;
+        let choices = &buffers.choices;
         let fallback = choices[self.plan.default].as_ref().ok_or(InvalidGraph)?;
         Ok(fallback
             .available()
