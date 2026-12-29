@@ -1,0 +1,137 @@
+"""Offline Beta.2 install guards using disposable files, never running a binary."""
+
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_platform_install import activate, install, verify
+
+
+BINARIES = ("wayvex", "offline/wayvex")
+
+
+class PlatformGuards(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.current = self.root / "current"
+        for name in ("alpha3", "alpha4"):
+            (self.root / name / "offline").mkdir(parents=True)
+            for binary in BINARIES:
+                path = self.root / name / binary
+                path.write_text(f"{name}/{binary}")
+                path.chmod(0o700)
+
+    def assert_current(self, name):
+        self.assertEqual(self.current.readlink(), Path(name))
+        for binary in BINARIES:
+            self.assertEqual((self.current / binary).read_text(), f"{name}/{binary}")
+
+    def reject_upgrade(self, name="alpha4"):
+        before = self.current.lstat()
+        with self.assertRaises(ValueError):
+            activate(self.root, name)
+        self.assertEqual(self.current.lstat().st_ino, before.st_ino)
+        self.assert_current("alpha3")
+
+    def test_archive_digest_must_match_all_bytes(self):
+        archive = self.root / "candidate.tar.gz"
+        data = b"synthetic archive"
+        digest = hashlib.sha256(data).hexdigest()
+        archive.write_bytes(data)
+        verify(archive, digest)
+        with self.assertRaises(ValueError):
+            verify(archive, digest[:-1])
+        archive.write_bytes(data[:-1] + b"X")
+        with self.assertRaises(ValueError):
+            verify(archive, digest)
+
+    def test_unverified_archive_never_reaches_extraction(self):
+        activate(self.root, "alpha3")
+        inputs = (self.root / "alpha4").rename(self.root / "inputs")
+        archive = inputs / "wayvex-0.2.0-alpha.4-x86_64-unknown-linux-gnu.tar.gz"
+        archive.write_bytes(b"unverified")
+        before = set(self.root.iterdir())
+        with patch("subprocess.run") as run:
+            with self.assertRaises(ValueError):
+                install(self.root, inputs, "alpha4")
+            run.assert_not_called()
+        self.assert_current("alpha3")
+        self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_install_upgrade_and_rollback_switch_both_binaries(self):
+        for name in ("alpha3", "alpha4", "alpha3"):
+            activate(self.root, name)
+            self.assert_current(name)
+            self.assertEqual(set(self.root.iterdir()),
+                             {self.current, self.root / "alpha3", self.root / "alpha4"})
+
+    def test_failed_atomic_replace_keeps_old_link_and_cleans_up(self):
+        activate(self.root, "alpha3")
+        before = set(self.root.iterdir())
+
+        def fail(source, destination):
+            self.assert_current("alpha3")
+            self.assertEqual(Path(source).readlink(), Path("alpha4"))
+            self.assertEqual(Path(destination), self.current)
+            raise OSError("simulated replacement failure")
+
+        with patch("os.replace", side_effect=fail) as replace:
+            with self.assertRaises(OSError):
+                activate(self.root, "alpha4")
+            replace.assert_called_once()
+        self.assert_current("alpha3")
+        self.assertEqual(set(self.root.iterdir()), before)
+
+    def test_only_exact_generation_names_are_allowed(self):
+        activate(self.root, "alpha3")
+        for name in ("alpha5", "alpha4/.", "alpha3/../alpha4", str(self.root / "alpha4")):
+            with self.subTest(name=name):
+                self.reject_upgrade(name)
+
+    def test_both_binaries_must_be_executable_regular_files(self):
+        activate(self.root, "alpha3")
+        for binary in BINARIES:
+            with self.subTest(binary=binary):
+                path = self.root / "alpha4" / binary
+                saved = path.rename(path.with_name("saved"))
+                self.reject_upgrade()
+                path.mkdir()
+                self.reject_upgrade()
+                path.rmdir()
+                path.symlink_to(saved.name)
+                self.reject_upgrade()
+                path.unlink()
+                saved.rename(path)
+                path.chmod(0o600)
+                self.reject_upgrade()
+                path.chmod(0o700)
+
+    def test_linked_generation_or_offline_directory_is_rejected(self):
+        activate(self.root, "alpha3")
+        for folder in ("alpha4", "alpha4/offline"):
+            with self.subTest(folder=folder):
+                path = self.root / folder
+                saved = path.rename(path.with_name("saved"))
+                path.symlink_to(saved.name)
+                self.reject_upgrade()
+                path.unlink()
+                saved.rename(path)
+
+    def test_current_never_replaces_a_file_or_directory(self):
+        self.current.write_bytes(b"keep")
+        with self.assertRaises(ValueError):
+            activate(self.root, "alpha4")
+        self.assertEqual(self.current.read_bytes(), b"keep")
+        self.current.unlink()
+        self.current.mkdir()
+        marker = self.current / "keep"
+        marker.write_bytes(b"keep")
+        with self.assertRaises(ValueError):
+            activate(self.root, "alpha4")
+        self.assertEqual(marker.read_bytes(), b"keep")
+
+
+if __name__ == "__main__":
+    unittest.main()
