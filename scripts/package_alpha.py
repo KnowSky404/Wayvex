@@ -12,7 +12,7 @@ import tarfile
 import tomllib
 
 from check_candidate import check_checkout, git
-from check_release import source_version
+from check_release import check_proxy_lock, manifest_version, source_version
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-gnu"
@@ -39,8 +39,7 @@ def manifest(path):
 
 def prepare_cache(cache, out, version):
     packages = manifest("proxy/Cargo.lock")["package"]
-    local = sorted((p["name"], p["version"]) for p in packages if "source" not in p)
-    require(local == [("wayvex", version), ("wayvex-proxy", version)], "proxy lock mismatch")
+    check_proxy_lock(version, packages)
     registry = out / "cache/registry"
     shutil.copytree(cache / "registry/index" / INDEX, registry / "index" / INDEX)
     dest = registry / "cache" / INDEX
@@ -63,9 +62,7 @@ def prepare_cache(cache, out, version):
 
 def compile_cli(env, directory, package, version):
     manifest_path = directory / "Cargo.toml"
-    info = manifest(manifest_path)["package"]
-    require((info["name"], info["version"]) == (package, version)
-            and info["publish"] is False, "manifest mismatch")
+    require(manifest_version(manifest(manifest_path), package) == version, "manifest mismatch")
     messages = subprocess.check_output(
         ["cargo", "build", "--release", "--frozen", "--manifest-path", manifest_path,
          "--message-format=json-render-diagnostics"], env=env)

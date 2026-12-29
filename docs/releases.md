@@ -1,16 +1,25 @@
 # Wayvex release checks
 
-Wayvex has one release unit, the `wayvex` Rust CLI, on one line including
-prereleases. The authoritative version is `[package].version` in
-`Cargo.toml`. The single local `wayvex` entry in `Cargo.lock` must agree
-exactly. Keep `publish = false`. The manifest version alone establishes
-neither a published release nor permission to publish.
+The offline and opt-in proxy binaries share one release line. The
+authoritative version is `[package].version` in the root `Cargo.toml`.
+Before building, the source check requires exact agreement including
+prerelease and build identifiers across these inputs.
 
-At adoption there are no Git tags, GitHub releases, release changelog or
-versioned distribution artifacts. Linux CI tests offline policy evaluation.
+| File | Required local identity |
+| --- | --- |
+| `Cargo.toml` | `wayvex`, `publish = false` |
+| `Cargo.lock` | One matching local `wayvex` entry |
+| `proxy/Cargo.toml` | `wayvex-proxy`, `publish = false`, local `wayvex` dependency at `..` |
+| `proxy/Cargo.lock` | Exactly one local entry each for `wayvex` and `wayvex-proxy` |
+
+Update both workspaces together. Inspect both lock diffs and retain the
+frozen builds to verify dependency resolution. Historical base comparisons
+read the root version so commits predating the proxy remain comparable.
+A matching version grants no permission to publish.
+
 Synthetic health revisions and the v1 input format have separate lifecycles.
-There is no live network beta. Private experiments are outside the release
-line. No Windows, macOS, mobile, package registry or installer channel is
+There is no live network beta. Private experiments remain outside the release line.
+No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
 ## Distribution status

@@ -11,6 +11,19 @@ from unittest.mock import patch
 import check_release as release
 
 
+def write_proxy(root, version):
+    proxy = root / "proxy"
+    proxy.mkdir(exist_ok=True)
+    (proxy / "Cargo.toml").write_text(
+        f'[package]\nname = "wayvex-proxy"\nversion = "{version}"\npublish = false\n'
+        '[dependencies]\nwayvex = { path = ".." }\n'
+    )
+    (proxy / "Cargo.lock").write_text(
+        (root / "Cargo.lock").read_text()
+        + f'[[package]]\nname = "wayvex-proxy"\nversion = "{version}"\n'
+    )
+
+
 class SemVerTests(unittest.TestCase):
     def test_valid(self):
         for version in (
@@ -72,6 +85,7 @@ class PreflightTests(unittest.TestCase):
         )
         self.entry = f'[[package]]\nname = "wayvex"\nversion = "{self.version}"\n'
         self.lock.write_text("version = 4\n" + self.entry)
+        write_proxy(self.root, self.version)
         self.git = self.enterContext(patch("check_release.git"))
         self.repo = [str(self.root) + "\n", "false\n"]
 
@@ -108,6 +122,46 @@ class PreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "publish"):
             release.check(self.root)
 
+    def test_proxy_requires_both_source_files(self):
+        for name in ("Cargo.toml", "Cargo.lock"):
+            (self.root / "proxy" / name).unlink()
+            with self.subTest(name=name), self.assertRaises((ValueError, OSError)):
+                release.source_version(self.root)
+            write_proxy(self.root, self.version)
+
+    def test_proxy_manifest_identity_publish_and_local_dependency(self):
+        path = self.root / "proxy/Cargo.toml"
+        manifest = path.read_text()
+        for old, new in (
+            ("wayvex-proxy", "other"), ("+004", "+005"), (self.version, "2.0.0"),
+            ("false", "true"), ("publish = false", ""),
+            ('path = ".."', 'path = "."'), ('path = ".."', 'version = "1"'),
+            ('path = ".."', 'path = "..", package = "other"'),
+            ('wayvex = { path = ".." }', 'wayvex = "1"'),
+            ('wayvex = { path = ".." }', ''),
+        ):
+            path.write_text(manifest.replace(old, new))
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                release.source_version(self.root)
+
+    def test_proxy_lock_requires_exactly_both_local_packages(self):
+        path = self.root / "proxy/Cargo.lock"
+        proxy = self.entry.replace("wayvex", "wayvex-proxy")
+        other = self.entry.replace("wayvex", "other")
+        sourced = 'source = "registry"\n'
+        for invalid in ("", 'package = ["bad"]', self.entry + proxy.replace('name = "wayvex-proxy"', 'name = []')):
+            path.write_text(invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                release.source_version(self.root)
+        path.write_text(self.entry + proxy + other + sourced)
+        self.assertEqual(release.source_version(self.root), self.version)
+        for first, second in ((self.entry, proxy), (proxy, self.entry)):
+            for extra in ("", second * 2, second + other, second + sourced,
+                          second.replace("+004", "+005")):
+                path.write_text(first + extra)
+                with self.subTest(first=first, extra=extra), self.assertRaises(ValueError):
+                    release.source_version(self.root)
+
     def test_ci_marks_only_version_changes_as_candidates(self):
         base = "f" * 64
         manifest = self.manifest.read_text()
@@ -133,6 +187,7 @@ class PreflightTests(unittest.TestCase):
     def test_source_rejects_invalid_versions_even_when_lock_agrees(self):
         for path in (self.manifest, self.lock):
             path.write_text(path.read_text().replace(self.version, "v1.2.3"))
+        write_proxy(self.root, "v1.2.3")
         with self.assertRaisesRegex(ValueError, "invalid SemVer"):
             release.check(self.root)
 
@@ -179,7 +234,8 @@ class GitPreflightTests(unittest.TestCase):
             f'version = 4\n[[package]]\nname = "wayvex"\nversion = "{version}"\n',
             encoding="utf-8",
         )
-        self.git("add", "Cargo.toml", "Cargo.lock")
+        write_proxy(self.root, version)
+        self.git("add", "Cargo.toml", "Cargo.lock", "proxy/Cargo.toml", "proxy/Cargo.lock")
         self.git("commit", "--quiet", "-m", f"fixture version {version}")
         return self.git("rev-parse", "HEAD")
 
@@ -191,6 +247,17 @@ class GitPreflightTests(unittest.TestCase):
             text=True,
             check=False,
         )
+
+    def test_proxy_drift_blocks_source_and_candidate_cli(self):
+        base = self.commit_version("0.2.0+one")
+        lock = self.root / "proxy/Cargo.lock"
+        lock.write_text(lock.read_text().replace("+one", "+two"))
+        for args in ((), ("--base", base), ("--tag", "v0.2.0+one", "--artifact-version", "0.2.0+one")):
+            with self.subTest(args=args):
+                result = self.check_cli(*args)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Cargo.lock", result.stderr)
 
     def test_real_base_and_history_require_strictly_new_precedence(self):
         base = self.commit_version("0.2.0-alpha.2")
