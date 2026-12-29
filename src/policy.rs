@@ -1,6 +1,6 @@
 use crate::config::{Candidate, Graph, Health, Target};
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, btree_map::Entry};
 
 /// Descriptive outcome of an offline decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,35 +76,47 @@ impl<'a> Policy<'a> {
             }
         }
 
-        let mut order = Vec::new();
-        let mut done = BTreeSet::new();
-        // Postorder traversal avoids recursion and orders shared subgroups once.
-        let mut active = BTreeSet::new();
-        for root in graph.groups.keys() {
-            let mut stack = vec![(root.as_str(), false)];
-            while let Some((id, visited)) = stack.pop() {
-                if graph.candidates.contains_key(id) || done.contains(id) {
+        // Keep one cursor per active group, even for very wide member lists.
+        // Finish each group once, after all its children, in v1 diagnostic order.
+        enum State {
+            Active,
+            Done,
+        }
+        let mut order = Vec::with_capacity(graph.groups.len());
+        let mut states = BTreeMap::new();
+        let mut roots = graph.groups.keys();
+        let mut stack: Vec<(&str, std::slice::Iter<'_, String>)> = Vec::new();
+        loop {
+            let id = if let Some((id, members)) = stack.last_mut() {
+                let Some(member) = members.next() else {
+                    states.insert(*id, State::Done);
+                    order.push(*id);
+                    stack.pop();
                     continue;
-                }
-                let members = graph
-                    .groups
-                    .get(id)
-                    .ok_or_else(|| format!("unknown member {id}"))?;
-                if members.is_empty() {
-                    return Err(format!("empty group {id}"));
-                }
-                if !visited {
-                    if !active.insert(id) {
-                        return Err(format!("group cycle at {id}"));
-                    }
-                    stack.push((id, true));
-                    stack.extend(members.iter().rev().map(|m| (m.as_str(), false)));
-                    continue;
-                }
-                active.remove(id);
-                done.insert(id);
-                order.push(id);
+                };
+                member.as_str()
+            } else {
+                let Some(root) = roots.next() else { break };
+                root.as_str()
+            };
+            if graph.candidates.contains_key(id) {
+                continue;
             }
+            match states.entry(id) {
+                Entry::Occupied(state) => match state.get() {
+                    State::Done => continue,
+                    State::Active => return Err(format!("group cycle at {id}")),
+                },
+                Entry::Vacant(state) => state.insert(State::Active),
+            };
+            let members = graph
+                .groups
+                .get(id)
+                .ok_or_else(|| format!("unknown member {id}"))?;
+            if members.is_empty() {
+                return Err(format!("empty group {id}"));
+            }
+            stack.push((id, members.iter()));
         }
         Ok(Self { graph, order })
     }
