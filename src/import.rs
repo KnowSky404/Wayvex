@@ -96,20 +96,22 @@ impl ImportError {
 }
 
 enum Validated {
-    V1(Document),
+    V1(Document, Box<[u8]>),
     V2(Plan),
 }
 
 /// An immutable validated input with its original bytes retained privately.
 pub struct Imported {
-    source: Box<[u8]>,
     data: Validated,
     warnings: Vec<Diagnostic>,
 }
 
 impl Imported {
     pub(crate) fn source_bytes(&self) -> &[u8] {
-        &self.source
+        match &self.data {
+            Validated::V1(_, source) => source,
+            Validated::V2(plan) => plan.source.as_bytes(),
+        }
     }
 
     /// Dispatch explicitly. The 1 MiB limit applies to this API only.
@@ -161,25 +163,20 @@ impl Imported {
             "1" => {
                 let doc = Document::parse(input).map_err(|_| ImportError::new(InvalidV1))?;
                 doc.snapshot().map_err(|_| ImportError::new(InvalidV1))?;
-                (Validated::V1(doc), Vec::new())
+                (Validated::V1(doc, bytes.into()), Vec::new())
             }
             "2" => {
-                let (plan, warnings) =
-                    Plan::compile(syntax::parse(input).map_err(ImportError::new)?)?;
+                let (plan, warnings) = Plan::compile(input)?;
                 (Validated::V2(plan), warnings)
             }
             _ => return Err(ImportError::new(UnsupportedVersion)),
         };
-        Ok(Self {
-            source: bytes.into(),
-            data,
-            warnings,
-        })
+        Ok(Self { data, warnings })
     }
 
     pub fn version(&self) -> Version {
         match self.data {
-            Validated::V1(_) => Version::V1,
+            Validated::V1(..) => Version::V1,
             Validated::V2(_) => Version::V2,
         }
     }
@@ -191,7 +188,7 @@ impl Imported {
     /// V1 captures its original header time. V2 reuses the compiled choices.
     pub fn view(&self) -> Result<View<'_>, ImportError> {
         Ok(View(match &self.data {
-            Validated::V1(doc) => Evaluation::V1(
+            Validated::V1(doc, _) => Evaluation::V1(
                 doc.snapshot()
                     .map_err(|_| ImportError::new(ErrorKind::InvalidV1))?,
             ),
