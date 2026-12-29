@@ -205,3 +205,43 @@ fn ordered_pool_fails_over_stops_then_returns_to_the_recovered_primary() {
         ]
     );
 }
+
+#[test]
+fn v2_forward_references_recompute_shared_groups_for_each_frame() {
+    let source = "wayvex 2 100 10
+rule hit host test.example pool
+group pool first left right
+group right first shared b
+group left first a shared
+group shared first c
+candidate b route
+candidate c route
+candidate a route
+candidate deny reject
+group safe first deny
+default safe";
+    let up = ["a", "c", "b"].map(|id| sample(id, true, None));
+    let frames = [
+        frame(100, &up),
+        frame(101, &up[1..]),
+        frame(102, &up[2..]),
+        frame(103, &[]),
+        frame(104, &up),
+    ];
+    let steps = replay(&generation(source), &target(), &frames).unwrap();
+    let expected = [
+        ("a", Route),
+        ("c", Route),
+        ("b", Route),
+        ("a", Unavailable),
+        ("a", Route),
+    ];
+    assert_eq!(steps.len(), expected.len());
+    for (step, (candidate, action)) in steps.iter().zip(expected) {
+        let d = step.decision.as_ref().unwrap();
+        assert_eq!(
+            (d.group(), d.candidate(), d.action()),
+            ("pool", Some(candidate), action)
+        );
+    }
+}
