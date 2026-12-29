@@ -94,8 +94,11 @@ python3 -B scripts/test_package_alpha.py
 
 Run the record check from the trusted repository root with the independently
 reviewed full commit ID. It compares the recorded tree and version with that
-commit, including both packaged manifests and locks, the toolchain pin and
-license. It checks the target label, executable permissions, x86-64 ELF
+commit. It also compares both packaged manifests and locks, the toolchain
+pin, both copies of the license and the three top-level guides with the
+committed files. In particular, the package README comes from
+`proxy/ALPHA.md` and PROXY.md comes from `proxy/README.md`.
+It checks the target label, executable permissions, x86-64 ELF
 headers and the two distinct file digests against their recorded roles.
 It never executes package binaries. Stop on mismatch (exit 1) or incorrect
 usage (exit 2). A match establishes consistency only. It cannot authenticate

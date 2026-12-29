@@ -19,6 +19,17 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-gnu"
 INDEX = "index.crates.io-1949cf8c6b5b557f"
 BINARIES = {"wayvex", "offline/wayvex"}
+# Package destination -> reviewed repository path. Rust sources depend on Cargo dep-info.
+FIXED_FILES = {
+    "README.md": "proxy/ALPHA.md",
+    "PROXY.md": "proxy/README.md",
+    "DEPENDENCIES.md": "proxy/DEPENDENCIES.md",
+    "LICENSE": "LICENSE",
+    **{f"source/{name}": name for name in (
+        "Cargo.toml", "Cargo.lock", "proxy/Cargo.toml", "proxy/Cargo.lock",
+        "rust-toolchain.toml", "LICENSE",
+    )},
+}
 
 
 def require(ok, message):
@@ -200,11 +211,9 @@ def main():
     native, = release.glob("build/**/out/libaws_lc_*_crypto.a")
     require(native.name == "libaws_lc_0_48_0_crypto.a", "unexpected native provider")
     files = {"wayvex": (release / "wayvex").read_bytes(),
-             "offline/wayvex": (offline / "wayvex").read_bytes(),
-             "README.md": Path("proxy/ALPHA.md").read_bytes(),
-             "PROXY.md": Path("proxy/README.md").read_bytes(),
-             "DEPENDENCIES.md": Path("proxy/DEPENDENCIES.md").read_bytes(),
-             "LICENSE": Path("LICENSE").read_bytes()}
+             "offline/wayvex": (offline / "wayvex").read_bytes()}
+    for destination, name in FIXED_FILES.items():
+        files[destination] = Path(name).read_bytes()
     files["BUILD.json"] = document({
         "version": version, "tree": tree.decode(), "target": TARGET,
         "rustc": rustc.splitlines(), "cargo": cargo,
@@ -217,9 +226,6 @@ def main():
         files["notices/rust/" + str(path.relative_to(doc))] = path.read_bytes()
     # Use Cargo dep-info to select the actual Wayvex release sources. Do not
     # package test fixtures, generated state, or a checkout recursively.
-    for path in ["Cargo.toml", "Cargo.lock", "proxy/Cargo.toml", "proxy/Cargo.lock",
-                 "rust-toolchain.toml", "LICENSE"]:
-        files["source/" + path] = Path(path).read_bytes()
     for build in (release, offline):
         for item in (build / "wayvex.d").read_text().split()[1:]:
             path = Path(item).resolve().relative_to(ROOT)

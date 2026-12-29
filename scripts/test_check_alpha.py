@@ -13,6 +13,8 @@ import test_report_build as baseline
 SCRIPT = Path(__file__).resolve().with_name("check_alpha.py")
 SOURCES = ("Cargo.toml", "Cargo.lock", "proxy/Cargo.toml", "proxy/Cargo.lock",
            "LICENSE", "rust-toolchain.toml")
+GUIDES = {"README.md": "proxy/ALPHA.md", "PROXY.md": "proxy/README.md",
+          "DEPENDENCIES.md": "proxy/DEPENDENCIES.md", "LICENSE": "LICENSE"}
 
 
 class AlphaRecord(unittest.TestCase):
@@ -25,14 +27,17 @@ class AlphaRecord(unittest.TestCase):
         self.lock.write_text("version = 4\n" + LOCAL)
         (self.root / "proxy/Cargo.toml").write_text(MANIFEST.replace("wayvex", "wayvex-proxy"))
         (self.root / "proxy/Cargo.lock").write_text(LOCAL + LOCAL.replace("wayvex", "wayvex-proxy"))
-        (self.root / "LICENSE").write_text("fixture")
-        self.git("add", *SOURCES)
+        for source in GUIDES.values():
+            (self.root / source).write_text(f"fixture {source}\n")
+        self.git("add", *SOURCES, *GUIDES.values())
         self.git("commit", "-m", "synthetic Alpha inputs")
         self.commit = self.git("rev-parse", "HEAD")
         self.package = self.root / "PRIVATE"
         (self.package / "source/proxy").mkdir(parents=True)
         for name in SOURCES:
             (self.package / "source" / name).write_bytes((self.root / name).read_bytes())
+        for name, source in GUIDES.items():
+            (self.package / name).write_bytes((self.root / source).read_bytes())
         (self.package / "offline").mkdir()
         self.binaries = {}
         for name, kind in (("wayvex", 2), ("offline/wayvex", 3)):
@@ -59,6 +64,8 @@ class AlphaRecord(unittest.TestCase):
 
     def test_committed_inputs_and_cli_contract(self):
         self.lock.write_bytes(b"uncommitted")
+        for source in GUIDES.values():
+            (self.root / source).write_bytes(b"uncommitted")
         self.check(status=0)
         self.check(self.package, status=2)
         self.check(self.package, self.commit, "PRIVATE", status=2)
@@ -102,7 +109,7 @@ class AlphaRecord(unittest.TestCase):
         (self.package / "wayvex").chmod(0o600)
         self.check()
         (self.package / "wayvex").chmod(0o700)
-        for name in ("BUILD.json", "wayvex", "offline", "source/Cargo.lock"):
+        for name in ("BUILD.json", "wayvex", "offline", "source/Cargo.lock", "PROXY.md"):
             with self.subTest(name=name):
                 path = self.package / name
                 saved = path.rename(self.root / "saved")
@@ -111,10 +118,14 @@ class AlphaRecord(unittest.TestCase):
                 path.unlink()
                 saved.rename(path)
 
-    def test_each_fixed_source_must_match(self):
-        for name in SOURCES:
+    def test_missing_quick_start_is_rejected(self):
+        (self.package / "README.md").unlink()
+        self.check()
+
+    def test_each_fixed_source_and_guide_must_match(self):
+        for name in [*GUIDES, *(f"source/{source}" for source in SOURCES)]:
             with self.subTest(name=name):
-                path = self.package / "source" / name
+                path = self.package / name
                 original = path.read_bytes()
                 path.write_bytes(original + b"PRIVATE")
                 self.check()
