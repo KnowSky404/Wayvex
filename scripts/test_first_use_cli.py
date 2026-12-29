@@ -34,10 +34,12 @@ class FirstUseCLI(unittest.TestCase):
             else:
                 cli.main()
                 trial.assert_called_once()
-            paths = args[1:] if args[0] == "--smoke" else args
-            expected = [[Path(paths[i // 2]).resolve(), ("--version", "serve")[i % 2]]
-                        for i in range(len(replies))]
-            self.assertEqual([call.args[0] for call in run.call_args_list], expected)
+            if replies:
+                expected = [[Path(path).resolve(), flag] for path in args if path != "--smoke"
+                            for flag in ("--version", "serve")]
+                self.assertEqual([c.args[0] for c in run.call_args_list], expected[:len(replies)])
+            else:
+                run.assert_not_called()
             return out.getvalue(), err.getvalue()
 
     def test_smoke_is_not_upgrade_acceptance(self):
