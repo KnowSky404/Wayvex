@@ -101,6 +101,24 @@ def check_notices(package, registry, output):
     check_inventory(package, paths | {Path("notices/rust")})
 
 
+def check_rust_notices(package, docs):
+    docs, package = docs.absolute(), package.absolute()
+    require(".." not in docs.parts and docs.resolve(strict=True) == docs
+            and not docs.is_relative_to(package) and not package.is_relative_to(docs),
+            "expected separate Rust docs")
+    licenses = docs / "licenses"
+    require(licenses.resolve(strict=True) == licenses, "indirect license directory")
+    paths = {item.relative_to(docs) for item in licenses.iterdir() if item.name.endswith(".txt")}
+    require(paths, "missing Rust licenses")
+    paths.add(Path("COPYRIGHT-library.html"))
+    for name in paths:
+        path = package / "notices/rust" / name
+        expected = artifact(docs / name)["sha256"]
+        require(path.lstat().st_nlink == 1 and artifact(path)["sha256"] == expected,
+                "Rust notice mismatch")
+    check_inventory(package / "notices", {Path("rust") / name for name in paths})
+
+
 def check_registry(package, lock, version):
     packages = tomllib.loads(lock.decode("utf-8"))["package"]
     expected = registry_checksums(packages, version)
@@ -148,9 +166,13 @@ def main():
     parser.add_argument("commit", help="reviewed full Git SHA-256 commit ID")
     parser.add_argument("--build", nargs=2, type=Path, metavar=("CHECKOUT", "OUTPUT"),
                         help="compare artifacts and Rust sources with a trusted second build")
+    parser.add_argument("--rust-docs", type=Path, metavar="DIR",
+                        help="compare Rust notices with the verified toolchain's share/doc/rust")
     args = parser.parse_package()
     try:
         check(args.package, args.commit, args.build)
+        if args.rust_docs is not None:
+            check_rust_notices(args.package, args.rust_docs)
     except INPUT_ERRORS + (tarfile.TarError, EOFError, zlib.error):
         parser.exit(1, "Alpha build record mismatch\n")
     print("Alpha build record matches")
