@@ -127,7 +127,7 @@ impl<'a> Policy<'a> {
         Ok(Self { graph, order })
     }
 
-    pub fn runtime<H: Borrow<Health>>(&self) -> Runtime<'_, 'a, H> {
+    pub fn runtime<H>(&self) -> Runtime<'_, 'a, H> {
         Runtime {
             policy: self,
             last: None,
@@ -135,14 +135,13 @@ impl<'a> Policy<'a> {
     }
 }
 
-impl<'a, H: Borrow<Health>> Runtime<'_, 'a, H> {
+impl<'a, H> Runtime<'_, 'a, H> {
     /// Take one clock reading in the sample time domain. Only the latest
     /// accepted input is retained, never an earlier decision or winner.
-    pub fn capture(
-        &mut self,
-        input: H,
-        clock: impl FnOnce() -> u64,
-    ) -> Result<Snapshot<'a>, String> {
+    pub fn capture(&mut self, input: H, clock: impl FnOnce() -> u64) -> Result<Snapshot<'a>, String>
+    where
+        H: Borrow<Health>,
+    {
         self.capture_checked(input, clock).map_err(|e| match e {
             CaptureError::Invalid(message) => message.into(),
             CaptureError::UnusableDefault(message) => message,
@@ -151,11 +150,14 @@ impl<'a, H: Borrow<Health>> Runtime<'_, 'a, H> {
 
     // Preserve the v1 messages while letting offline comparison classify
     // default loss without inspecting a formatted error.
-    pub(crate) fn capture_checked(
+    pub(crate) fn capture_checked<K: Ord + Borrow<str>>(
         &mut self,
         input: H,
         clock: impl FnOnce() -> u64,
-    ) -> Result<Snapshot<'a>, CaptureError> {
+    ) -> Result<Snapshot<'a>, CaptureError>
+    where
+        H: Borrow<Health<K>>,
+    {
         let now = clock();
         let health = input.borrow();
         if health.revision == 0 {
@@ -173,7 +175,10 @@ impl<'a, H: Borrow<Health>> Runtime<'_, 'a, H> {
             }
         }
         for (id, sample) in &health.samples {
-            if !matches!(self.policy.graph.candidates.get(id), Some(Candidate::Route)) {
+            if !matches!(
+                self.policy.graph.candidates.get(id.borrow()),
+                Some(Candidate::Route)
+            ) {
                 return Err(CaptureError::Invalid("invalid health candidate"));
             }
             if sample.at > now {
@@ -188,14 +193,18 @@ impl<'a, H: Borrow<Health>> Runtime<'_, 'a, H> {
 }
 
 impl<'a> Snapshot<'a> {
-    fn evaluate(policy: &Policy<'a>, health: &Health, now: u64) -> Result<Self, String> {
+    fn evaluate<K: Ord + Borrow<str>>(
+        policy: &Policy<'a>,
+        health: &Health<K>,
+        now: u64,
+    ) -> Result<Self, String> {
         let graph = policy.graph;
         let mut choices = BTreeMap::new();
         for (id, candidate) in &graph.candidates {
             let (action, reason) = match candidate {
                 Candidate::Direct => (Action::Direct, "explicit-direct"),
                 Candidate::Reject => (Action::Reject, "explicit-reject"),
-                Candidate::Route => match health.samples.get(id) {
+                Candidate::Route => match health.samples.get(id.as_str()) {
                     None => (Action::Unavailable, "missing"),
                     Some(s) if now - s.at > graph.max_age => (Action::Unavailable, "stale"),
                     Some(s) if !s.up => (Action::Unavailable, "down"),

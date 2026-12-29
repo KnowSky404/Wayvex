@@ -14,10 +14,10 @@ use std::collections::BTreeMap;
 pub(super) type Samples<'a> = BTreeMap<&'a str, &'a Observation<'a>>;
 
 // One complete input per case. Both v1 runtimes can borrow the same
-// revision, while v2-only cases never allocate an owned health map.
+// revision, while v2-only cases never allocate a second map.
 pub(crate) struct CaseSamples<'a> {
     observations: Samples<'a>,
-    v1: OnceCell<Health>,
+    v1: OnceCell<Health<&'a str>>,
 }
 
 impl<'a> CaseSamples<'a> {
@@ -28,13 +28,13 @@ impl<'a> CaseSamples<'a> {
         }
     }
 
-    fn health(&self) -> &Health {
+    fn health(&self) -> &Health<&'a str> {
         self.v1.get_or_init(|| Health {
             revision: 1,
             samples: self
                 .observations
                 .iter()
-                .map(|(&id, s)| (id.to_owned(), Sample { at: s.at, up: s.up }))
+                .map(|(&id, s)| (id, Sample { at: s.at, up: s.up }))
                 .collect(),
         })
     }
@@ -155,6 +155,8 @@ fn only_v1_materializes_health_and_borrows_it_again_in_the_same_case() {
     query.explain(1, &samples, 0, &mut buffers).unwrap();
     let first = samples.v1.get().unwrap();
     assert_eq!(first.revision, 1);
+    let (&route, _) = first.samples.first_key_value().unwrap();
+    assert!(std::ptr::eq(route, sample.route));
     query.explain(1, &samples, 0, &mut buffers).unwrap();
     assert!(std::ptr::eq(first, samples.health()));
 }
