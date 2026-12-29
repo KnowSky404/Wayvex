@@ -33,7 +33,7 @@ to expand network access, merge changes or publish releases.
 | Alpha.6 | Understand choices as health changes | Test stale signals, outages, recovery and bounded failover. |
 | Alpha.7 | Evaluate UDP and additional protocols | Require a demonstrated need, separate contract, security review and isolated interoperability tests for each. |
 | Alpha.8 | Integrate with a local client | Test management access controls, versioned imports, migration and rollback. |
-| Beta.1 | Complete controlled trials | Measure latency, resource limits and recovery under load. Triage trial failures. |
+| Beta.1 | Complete controlled trials | Complete [three independent first-use trials](https://github.com/KnowSky404/Wayvex/issues/81) with consent. Measure latency, resource limits and recovery under load. Triage trial failures. |
 | Beta.2 | Install and upgrade on qualified platforms | Publish results per platform for clean installation, upgrade and rollback. |
 | RC | Rely on stable interfaces | Freeze compatibility rules, resolve critical audit findings and rehearse recovery. |
 | 1.0 | Maintain supported installations | Verify signatures and upgrades, document security response, support periods and deprecation policy. |
@@ -53,11 +53,10 @@ Follow the [Alpha.3 issues](https://github.com/KnowSky404/Wayvex/milestone/1).
 3. **WVX-004/005** Compare explanations against actual static decisions for
    Direct, a selected outlet and denial. Mark dynamic results unknown.
    Check both output streams for leaked inputs and secrets.
-4. **WVX-006** Have three first-time testers independently verify the archive,
-   start the proxy, confirm forwarding, diagnose a denial and roll back.
-   Aim for three completions. Record time and blockers with consent.
-   An Alpha.1 rollback requires a configuration without DNS grants.
-5. **WVX-007** Define safety review criteria for future network changes.
+4. **WVX-006** Verify the archive and run the [automated trial](releases.md#automated-first-use).
+   Confirm forwarding, diagnose a denial and restore Alpha.2 with its matching
+   configuration. Track human completion separately in Beta.1.
+5. **WVX-007** Apply the [network safety review](specs/alpha3-safety.md) before broadening access.
 
 ## Design dependencies
 

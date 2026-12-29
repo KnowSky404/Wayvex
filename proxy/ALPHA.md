@@ -1,4 +1,4 @@
-# Wayvex 0.2.0-alpha.2 · unsigned preview
+# Wayvex 0.2.0-alpha.3 · unsigned candidate
 
 Use only on an isolated, trusted Linux x86-64 GNU host. The checked build
 uses Debian 13, glibc 2.41, libgcc_s and the system dynamic loader.
@@ -7,8 +7,9 @@ This preview is unsigned.
 
 ## Check and run
 
-Download the archive and SHA256SUMS from the [Alpha.2 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2).
-Run `sha256sum -c SHA256SUMS` in the download directory. Stop on failure.
+Obtain the expected archive SHA-256 through a trusted review handoff.
+Compare it with the local archive before extraction. Stop on mismatch.
+An unsigned archive and its own checksum cannot authenticate a publisher.
 Unpack the verified archive into a fresh private directory. From the
 extracted top level run the following commands.
 
@@ -21,7 +22,7 @@ sha256sum -c SHA256SUMS
 Both binaries support offline validate and explain with unchanged v1
 policy semantics and exit codes. The help text remains the offline CLI
 contract. The default source build produces the offline binary. Only the
-opt-in binary at the archive root adds `serve FILE`.
+opt-in binary at the archive root adds `check FILE`, `inspect FILE` and `serve FILE`.
 
 For a minimal test choose two unused loopback ports. In a separate
 terminal use Python 3.11+ to serve a fresh directory containing only a
@@ -42,6 +43,12 @@ listen mixed 127.0.0.1:1080
 allow 127.0.0.1:18080
 default direct
 ```
+
+Run `./wayvex check proxy.conf` and `./wayvex inspect proxy.conf`.
+Expect two direct decisions, one for HTTP and one for SOCKS5. Numbers
+refer to grant and outlet declaration order. The commands use trusted
+files without dialing. An invalid file returns 3. A valid policy can still
+deny a destination. Runtime outcomes remain unknown until connection.
 
 Start `./wayvex serve proxy.conf`. After `proxy ready`, try both branches
 from another terminal. Each must return the same test line.
@@ -88,8 +95,8 @@ curl -q --noproxy '' --proxy socks5h://127.0.0.1:1080 http://127.0.0.1:18080/che
 
 Stop both test processes with Ctrl-C to clear the proxy cache. Stop any
 separate DNS fixture, remove explicit client proxy settings and discard
-temporary credentials. Restore the reviewed Alpha.1 binary and its matching
-configuration without resolver or DNS grant lines. Use `./offline/wayvex` for
+temporary credentials. Restore the reviewed Alpha.2 binary and its matching
+configuration. Remove check and inspect invocations from scripts. Use `./offline/wayvex` for
 offline-only work. Keep a listener stopped when required authentication
 is unavailable. No service installation or host configuration is needed.
 

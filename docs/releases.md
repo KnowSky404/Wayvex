@@ -13,7 +13,32 @@ There is no live network beta. Private experiments are outside the release
 line. No Windows, macOS, mobile, package registry or installer channel is
 qualified. Define and review any future platform build numbers separately.
 
-## Second Alpha candidate
+## Third Alpha candidate
+
+0.2.0-alpha.3 adds check and inspect to the optional proxy CLI. The
+default CLI, existing proxy commands, file grammar and network boundary
+are unchanged. Verify both binaries and retain the published Alpha.2
+configuration and binary for recovery. No tag or publication is implied.
+
+## Automated first use
+
+A67 · Linux x86-64 GNU · opt-in only. Follow the [package procedure](../proxy/PACKAGING.md)
+and verify both unsigned archives against separately recorded digests before
+extracting into private directories. Check both internal SHA256SUMS files.
+Use a trusted, isolated host with Python 3.11+ and no real credentials.
+
+```sh
+python3 -B scripts/test_first_use.py "$candidate/wayvex" "$alpha2/wayvex"
+```
+
+Pass requires the expected versions, successful check and inspect while
+the port is occupied, HTTP 200 for the allowed target, HTTP 403 and zero
+connections to the denied target, clean termination and a repeat using
+the restored Alpha.2 binary and configuration. A failure returns nonzero.
+Stop on failure and follow the [safety plan](specs/alpha3-safety.md).
+This rehearsal does not count toward the [Beta.1 trials](https://github.com/KnowSky404/Wayvex/issues/81).
+
+## Second Alpha candidate (historical)
 
 The proposed 0.2.0-alpha.2 follows the published 0.2.0-alpha.1 and
 precedes 0.2.0. This compatible addition to the same prerelease line
@@ -90,7 +115,7 @@ even when the source version has not changed. For example, this dry run
 uses the Alpha candidate version and creates no ref.
 
 ```sh
-python3 -B scripts/check_release.py --tag v0.2.0-alpha.2
+python3 -B scripts/check_release.py --tag v0.2.0-alpha.3
 ```
 
 - Use exactly `v<VERSION>` for Git tags. Only tags take the lowercase
@@ -181,7 +206,7 @@ or `target/release/wayvex` in the default native Cargo layout.
 
 ```sh
 python3 -B scripts/test_report_build.py
-python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.2
+python3 -B scripts/report_build.py debug x86_64-unknown-linux-gnu 0.2.0-alpha.3
 ```
 
 The reporter writes one deterministic JSON line to stdout.
@@ -212,7 +237,7 @@ canonical report intact outside the checkout.
 
 ```sh
 python3 -B scripts/test_recheck_build.py
-python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.2 < saved.json
+python3 -B scripts/report_build.py --recheck debug x86_64-unknown-linux-gnu 0.2.0-alpha.3 < saved.json
 ```
 
 Exit 0 means the local report still matches byte for byte. The version
