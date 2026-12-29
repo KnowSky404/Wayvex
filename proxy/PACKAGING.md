@@ -84,7 +84,8 @@ tar -xzf "$work/first-out/$name.tar.gz" -C "$work/check"
 candidate="$work/check/$name"
 (cd "$candidate" && sha256sum -c SHA256SUMS)
 python3 -B scripts/test_check_alpha.py
-python3 -B scripts/check_alpha.py "$candidate" "${CANDIDATE:?}"
+python3 -B scripts/check_alpha.py "$candidate" "${CANDIDATE:?}" \
+  --build "$work/other" "$work/second-out"
 cmp "$candidate/wayvex" "$work/first-out/target/release/wayvex"
 cmp "$candidate/offline/wayvex" "$work/first-out/offline/release/wayvex"
 version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate/BUILD.json")
@@ -104,8 +105,15 @@ It never executes package binaries. Stop on mismatch (exit 1) or incorrect
 usage (exit 2). A match establishes consistency only. It cannot authenticate
 the publisher or prove how the binaries were built.
 
-Confirm dynamic dependencies, the AWS-LC static library hash and all
-included Rust sources independently. Compare REGISTRY.json to the
+Keep the second checkout and output in their original locations. With
+`--build`, the checker compares both executable digests against that trusted
+build. It reads the two Cargo `wayvex.d` files to check the exact inventory
+under `source/` and compares each Rust file with the reviewed Git tree.
+This assumes the pinned build's single-line dep-info format. Without
+`--build` only the record, fixed files and packaged binaries are checked.
+
+Confirm dynamic dependencies and the AWS-LC static library hash
+independently. Compare REGISTRY.json to the
 lock and actual Cargo build graph. Verify all referenced notices against
 the archives, including AWS-LC and fiat-crypto, Rust library notices and
 the MPL source offer. Record hashes and sizes outside the package.
