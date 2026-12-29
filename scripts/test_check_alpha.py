@@ -158,7 +158,38 @@ class AlphaRecord(unittest.TestCase):
             binary.chmod(0o700)
             paths = " ".join(str(self.root / name) for name in inputs)
             binary.with_suffix(".d").write_text(f"{binary}: {paths}\n")
+        self.native = output / "target/release/build/provider/out/libaws_lc_0_48_0_crypto.a"
+        self.native.parent.mkdir(parents=True)
+        self.native.write_bytes(b"inert native archive")
+        self.record["native"] = {self.native.name: digest(self.native.read_bytes())}
+        self.build.write_bytes(document(self.record))
         return self.package, self.commit, "--build", self.root, output
+
+    def test_native_record_is_required_only_for_second_build(self):
+        args = self.second_build()
+        native = self.record.pop("native")
+        self.build.write_bytes(document(self.record))
+        self.check(status=0)
+        self.check(*args)
+        for claim in ({self.native.name: "0" * 64}, dict(native, extra="PRIVATE")):
+            self.build.write_bytes(document(dict(self.record, native=claim)))
+            self.check(*args)
+
+    def test_native_provider_must_be_unique_unlinked_and_pinned(self):
+        args = self.second_build()
+        other = self.native.with_name("libaws_lc_0_49_0_crypto.a")
+        other.write_bytes(self.native.read_bytes())
+        self.check(*args)
+        self.native.unlink()
+        self.record["native"] = {other.name: digest(other.read_bytes())}
+        self.build.write_bytes(document(self.record))
+        self.check(*args)
+        saved = other.rename(self.root / "saved")
+        self.record["native"] = {self.native.name: digest(saved.read_bytes())}
+        self.build.write_bytes(document(self.record))
+        self.check(*args)
+        self.native.symlink_to(saved)
+        self.check(*args)
 
     def test_second_build_requires_exact_committed_source_union(self):
         args = self.second_build()
