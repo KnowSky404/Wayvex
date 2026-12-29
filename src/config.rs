@@ -52,9 +52,9 @@ pub struct Rule {
 }
 
 #[derive(Clone, PartialEq)]
-pub struct Health {
+pub struct Health<K: Ord = String> {
     pub revision: u64,
-    pub samples: BTreeMap<String, Sample>,
+    pub samples: BTreeMap<K, Sample>,
 }
 
 pub struct Config {

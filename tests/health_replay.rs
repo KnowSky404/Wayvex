@@ -247,9 +247,11 @@ fn ordered_pool_fails_over_stops_then_returns_to_the_recovered_primary() {
         up,
         latency_ms: None,
     };
-    let initial = [signal("a", 10, true), signal("b", 12, true)];
-    let down = [signal("a", 17, false)];
-    let recovered = [signal("a", 18, true), signal("b", 18, true)];
+    let mut ids = String::from("ab");
+    let (a, b) = ids.split_at(1);
+    let initial = [signal(a, 10, true), signal(b, 12, true)];
+    let down = [signal(a, 17, false)];
+    let recovered = [signal(a, 18, true), signal(b, 18, true)];
     let frames = [
         frame(15, &initial),
         frame(16, &initial),
@@ -257,6 +259,9 @@ fn ordered_pool_fails_over_stops_then_returns_to_the_recovered_primary() {
         frame(18, &recovered),
     ];
     let steps = replay(&generation(policy), &target(), &frames).unwrap();
+    // Returned summaries must outlive both the generation and the caller's IDs.
+    ids.make_ascii_uppercase();
+    drop(ids);
     let choices: Vec<_> = steps
         .iter()
         .map(|step| {
