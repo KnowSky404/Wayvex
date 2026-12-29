@@ -29,7 +29,7 @@ to expand network access, merge changes or publish releases.
 | --- | --- | --- |
 | Alpha.3 | Check and diagnose a proxy configuration before startup | Complete the [first-use checklist](#alpha3-first-use) |
 | Alpha.4 | Replace configuration safely and inspect session state | Invalid replacements preserve the active generation. Revoked grants cannot survive through caches. Test draining and recovery. |
-| Alpha.5 | Decide which network environments can be supported | Review authentication, DNS, destination limits and rollback. Record a go or hold decision before any scope change. |
+| Alpha.5 | [Hold wider network exposure](specs/alpha5-boundaries.md) | Keep owned loopback only. Require separate review of authentication, DNS, final destinations and recovery before expansion. |
 | Alpha.6 | Understand choices as health changes | Test stale signals, outages, recovery and bounded failover. |
 | Alpha.7 | Evaluate UDP and additional protocols | Require a demonstrated need, separate contract, security review and isolated interoperability tests for each. |
 | Alpha.8 | Integrate with a local client | Test management access controls, versioned imports, migration and rollback. |

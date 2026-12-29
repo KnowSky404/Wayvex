@@ -29,6 +29,7 @@ The Alpha.4 candidate adds [live replacement and redacted counters](proxy/README
 to the optional Linux proxy. It retains the Alpha.3 [offline proxy checks](docs/specs/alpha3-check.md)
 and [decision diagnostics](docs/specs/alpha3-inspect.md) to the opt-in build.
 See the [candidate guide](proxy/ALPHA.md) and [product roadmap](docs/roadmap.md).
+The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps the proxy limited to owned loopback on a trusted, isolated host.
 
 ## Build and verify
 
