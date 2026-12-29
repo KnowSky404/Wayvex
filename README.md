@@ -19,6 +19,7 @@ to the proxy. CONNECT payloads remain opaque. Each hop can independently
 require [Basic over HTTPS or SOCKS username/password](proxy/README.md#hop-authentication).
 SOCKS credentials are cleartext. Use ephemeral synthetic credentials only
 in an isolated, trusted test environment.
+Read the [security policy](SECURITY.md) before reporting a concern.
 
 The [Alpha.2 preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2) is for isolated Linux
 x86-64 GNU testing. The [Alpha.1 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
