@@ -60,7 +60,7 @@ class Alpha(unittest.TestCase):
         self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_invalid_inventory_leaves_no_archive(self):
-        for path in ("", ".", "../escape", "/absolute", "a//b", "a/./b", "a/",
+        for path in ("", "-", ".", "../escape", "/absolute", "a//b", "a/./b", "a/",
                      "a\\b", "a\nb", "a\rb", "a\0b", "wayvex/sub",
                      "SHA256SUMS", "SHA256SUMS/sub"):
             with self.subTest(path=path):

@@ -120,7 +120,7 @@ def archive(destination, name, files):
     # Every path must identify one regular file in both USTAR and sha256sum.
     for path in files:
         entry = PurePosixPath(path)
-        require(entry.parts and not entry.is_absolute() and ".." not in entry.parts
+        require(path != "-" and entry.parts and not entry.is_absolute() and ".." not in entry.parts
                 and str(entry) == path and path.isprintable() and "\\" not in path,
                 "unsafe archive path")
         require(all(str(parent) not in files and str(parent) != "SHA256SUMS"
