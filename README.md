@@ -259,6 +259,25 @@ for [guarded rollback](docs/specs/alpha8-management.md). A restore gets a
 new identity. Refresh readers after every change. This API runs in memory
 and does not reconfigure a running proxy.
 
+Run the [offline migration example](examples/migrate.rs) from the source root.
+
+```sh
+cargo run --quiet --frozen --example migrate
+```
+
+```text
+Discarding change in case 1 (Reject -> Direct)
+Activated v2 generation 3
+Restored v1 generation 4
+```
+
+Case 1 is the second target, `lab.office.test`. A suffix rule would also
+allow that subdomain. The client discards generation 2, checks the corrected
+exact rule and activates generation 3. Restoring the reviewed v1 policy
+creates a fresh generation and consumes the checkpoint. These three
+synthetic cases illustrate a review. Check the full policy before activation
+or recovery and ensure the previous policy would not restore revoked access.
+
 ## Release checks
 
 Run `wayvex --version` to read the package version compiled into the binary.
