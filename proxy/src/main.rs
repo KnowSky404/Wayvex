@@ -1,5 +1,6 @@
 mod auth;
 mod config;
+mod control;
 mod dns;
 mod http;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod lifecycle;
 mod offline;
 mod relay;
 mod socks;
+mod stats;
 mod tls;
 
 use config::{Config, Destination, Listener, Route};
@@ -202,6 +204,7 @@ async fn session(
     client: TcpStream,
     config: Arc<Config>,
     mut stop: watch::Receiver<()>,
+    mut counts: stats::Session,
     until: Instant,
 ) {
     // One absolute setup deadline covers classification, negotiation, dial and reply.
@@ -273,7 +276,8 @@ async fn session(
     else {
         return;
     };
-    let idle = relay::Idle::new();
+    counts.activate();
+    let idle = counts.idle();
     let transfer = async {
         match exchange {
             Exchange::Tunnel(early) => relay::tunnel(client, peer, early, peer_early, &idle).await,
@@ -307,19 +311,31 @@ fn shutdown_signal() -> io::Result<impl Future<Output = ()>> {
     })
 }
 
-async fn serve(config: Config) -> io::Result<()> {
+async fn serve(config: Config, path: &Path) -> io::Result<()> {
     let stop = shutdown_signal()?;
     let listener = TcpListener::bind(config.listen).await?;
-    serve_on(listener, config, stop).await
+    run(listener, config, stop, Some(control::Control::new(path)?)).await
 }
 
+#[cfg(test)]
 async fn serve_on(
     listener: TcpListener,
     config: Config,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    run(listener, config, stop, None).await
+}
+
+async fn run(
+    listener: TcpListener,
+    config: Config,
+    stop: impl Future<Output = ()>,
+    mut control: Option<control::Control>,
+) -> io::Result<()> {
     tokio::pin!(stop);
-    let config = Arc::new(config);
+    let mut generation = 1u64;
+    let stats = Arc::new(stats::Stats::default());
+    let mut config = Arc::new(config);
     let (cancel, pending) = watch::channel(());
     let mut sessions = JoinSet::new();
     let mut failed = false;
@@ -331,10 +347,35 @@ async fn serve_on(
             Some(result) = sessions.join_next(), if !sessions.is_empty() => {
                 if result.is_err() { failed = true; break; }
             }
+            event = async { control.as_mut().unwrap().next(&config).await }, if control.is_some() => {
+                match event {
+                    control::Event::Stats => eprintln!("{}", stats.line(generation)),
+                    control::Event::Replacement(candidate) => {
+                        let (Some(new), Some(next)) = (candidate, generation.checked_add(1)) else {
+                            eprintln!("proxy reload rejected generation={generation}");
+                            continue;
+                        };
+                        // No accepts across the barrier. Cancel even established
+                        // tunnels, then join before dropping the old DNS cache.
+                        sessions.abort_all();
+                        while let Some(result) = sessions.join_next().await {
+                            if let Err(error) = result {
+                                failed |= !error.is_cancelled();
+                            }
+                        }
+                        if failed { break; }
+                        config = Arc::new(new);
+                        generation = next;
+                        eprintln!("proxy reloaded generation={generation}");
+                    }
+                }
+            }
             accepted = listener.accept() => {
                 let Ok((client, remote)) = accepted else { failed = true; break; };
                 if remote.ip().is_loopback() && sessions.len() < MAX_SESSIONS {
-                    sessions.spawn(session(client, config.clone(), pending.clone(), Instant::now() + SETUP));
+                    sessions.spawn(session(client, config.clone(), pending.clone(), stats.admit(), Instant::now() + SETUP));
+                } else if remote.ip().is_loopback() {
+                    stats.overflow();
                 }
             }
         }
@@ -391,7 +432,7 @@ fn main() -> ExitCode {
     match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .and_then(|rt| rt.block_on(serve(config)))
+        .and_then(|rt| rt.block_on(serve(config, Path::new(&file))))
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => {

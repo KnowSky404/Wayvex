@@ -10,7 +10,10 @@ session limit and offline CLI. No administrative socket or dependency.
 
 After `proxy ready`, a trusted operator may send SIGHUP to the serve PID.
 Read the original path and all its inputs with the existing startup loader
-on a blocking worker. Allow one in-flight load. Signals can coalesce.
+on a dedicated worker. Allow one in-flight load. Signals can coalesce.
+Reject a load after five seconds or if the worker fails. Discard late
+results and reject further reloads until a timed-out worker finishes.
+The process can stop without waiting for a blocked file read.
 Stage immutable, version-specific referenced files first and atomically
 rename the complete top-level file into place. Keep inputs stable until
 acknowledgement. Use trusted local regular files only.
@@ -32,7 +35,7 @@ Even unchanged sessions reconnect. Bytes already handed to the OS cannot
 be recalled. No stale fallback or revival of an older generation. Reload a
 known-good file as a new generation for rollback. Stop takes priority over
 a pending load. SIGTERM and SIGINT keep the existing two-second grace for
-established sessions and cancel setup. A task panic fails closed.
+established sessions and cancel setup. A session task panic fails closed.
 
 ## R3 · inspect counts
 

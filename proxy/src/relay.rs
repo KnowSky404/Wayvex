@@ -1,4 +1,11 @@
-use std::{future::poll_fn, io, pin::Pin, sync::Mutex, time::Duration};
+use crate::stats::Stats;
+use std::{
+    future::poll_fn,
+    io,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
     time::{Instant, sleep_until},
@@ -8,16 +15,27 @@ const IDLE: Duration = Duration::from_secs(30);
 pub const BUFFER: usize = 16 * 1024;
 
 // Both directions share one deadline. Only positive payload writes extend it.
-pub struct Idle(Mutex<Instant>);
+pub struct Idle {
+    deadline: Mutex<Instant>,
+    stats: Arc<Stats>,
+}
 
 impl Idle {
+    #[cfg(test)]
     pub fn new() -> Self {
-        Self(Mutex::new(Instant::now() + IDLE))
+        Self::with_stats(Arc::default())
+    }
+
+    pub fn with_stats(stats: Arc<Stats>) -> Self {
+        Self {
+            deadline: Mutex::new(Instant::now() + IDLE),
+            stats,
+        }
     }
 
     pub async fn expired(&self) {
         loop {
-            let at = *self.0.lock().unwrap();
+            let at = *self.deadline.lock().unwrap();
             if Instant::now() >= at {
                 return;
             }
@@ -32,7 +50,7 @@ impl Idle {
     ) -> io::Result<()> {
         while !pending.is_empty() {
             let written = poll_fn(|cx| {
-                if Instant::now() >= *self.0.lock().unwrap() {
+                if Instant::now() >= *self.deadline.lock().unwrap() {
                     return std::task::Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
                 }
                 Pin::new(&mut *sink).poll_write(cx, pending)
@@ -42,7 +60,8 @@ impl Idle {
                 return Err(io::ErrorKind::WriteZero.into());
             }
             pending = &pending[written..];
-            *self.0.lock().unwrap() = Instant::now() + IDLE;
+            *self.deadline.lock().unwrap() = Instant::now() + IDLE;
+            self.stats.written(written);
         }
         sink.flush().await
     }
@@ -120,7 +139,8 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn expired_before_ready_write() {
-        let idle = Idle(Mutex::new(Instant::now()));
+        let idle = Idle::new();
+        *idle.deadline.lock().unwrap() = Instant::now();
         let mut sink = Vec::new();
         let err = idle.send(&mut sink, b"late").await.unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
@@ -140,7 +160,7 @@ mod tests {
                 _ = &mut send => panic!("write must wait for capacity"),
                 _ = std::future::ready(()) => (),
             }
-            *idle.0.lock().unwrap() = Instant::now();
+            *idle.deadline.lock().unwrap() = Instant::now();
             assert_eq!(reader.read_u8().await.unwrap(), b'a');
             assert_eq!(send.await.unwrap_err().kind(), io::ErrorKind::TimedOut);
         }
