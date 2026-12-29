@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import tarfile
@@ -68,14 +69,9 @@ def manifest(path):
     return tomllib.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def prepare_cache(cache, out, version):
-    packages = manifest("proxy/Cargo.lock")["package"]
+def registry_checksums(packages, version):
     check_proxy_lock(version, packages)
-    registry = out / "cache/registry"
-    shutil.copytree(cache / "registry/index" / INDEX, registry / "index" / INDEX)
-    dest = registry / "cache" / INDEX
-    dest.mkdir(parents=True)
-    verified = {}
+    checksums = {}
     for pkg in packages:
         if "source" not in pkg:
             continue
@@ -84,11 +80,24 @@ def prepare_cache(cache, out, version):
         key = pkg["name"] + "-" + pkg["version"]
         name = key + ".crate"
         require(Path(name).name == name, "invalid crate name")
+        require(key not in checksums, "duplicate registry package")
+        require(re.fullmatch(r"[0-9a-f]{64}", pkg["checksum"]), "invalid registry checksum")
+        checksums[key] = pkg["checksum"]
+    return checksums
+
+
+def prepare_cache(cache, out, version):
+    checksums = registry_checksums(manifest("proxy/Cargo.lock")["package"], version)
+    registry = out / "cache/registry"
+    shutil.copytree(cache / "registry/index" / INDEX, registry / "index" / INDEX)
+    dest = registry / "cache" / INDEX
+    dest.mkdir(parents=True)
+    for key, expected in checksums.items():
+        name = key + ".crate"
         data = (cache / "registry/cache" / INDEX / name).read_bytes()
-        require(digest(data) == pkg["checksum"], f"checksum mismatch for {key}")
+        require(digest(data) == expected, f"checksum mismatch for {key}")
         (dest / name).write_bytes(data)
-        verified[key] = pkg["checksum"]
-    return verified
+    return checksums
 
 
 def compile_cli(env, directory, package, version):

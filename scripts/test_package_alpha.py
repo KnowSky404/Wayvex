@@ -128,6 +128,15 @@ class Alpha(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             package.prepare_cache(self.directory, self.directory / "out", "0.2.0-alpha.4")
 
+    def test_registry_entries_are_unique_with_full_checksums(self):
+        packages = package.manifest("proxy/Cargo.lock")["package"]
+        crate = next(item for item in packages if "source" in item)
+        with self.assertRaisesRegex(ValueError, "duplicate registry package"):
+            package.registry_checksums([*packages, crate], "0.2.0-alpha.4")
+        crate["checksum"] = "a" * 63
+        with self.assertRaisesRegex(ValueError, "invalid registry checksum"):
+            package.registry_checksums(packages, "0.2.0-alpha.4")
+
     def test_proxy_version_must_match(self):
         with self.assertRaisesRegex(ValueError, "proxy lock mismatch"):
             package.prepare_cache(self.directory, self.directory / "out", "0.1.0")

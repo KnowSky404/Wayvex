@@ -27,7 +27,17 @@ class AlphaRecord(unittest.TestCase):
         (self.root / "Cargo.toml").write_text(MANIFEST)
         self.lock.write_text("version = 4\n" + LOCAL)
         (self.root / "proxy/Cargo.toml").write_text(MANIFEST.replace("wayvex", "wayvex-proxy"))
-        (self.root / "proxy/Cargo.lock").write_text(LOCAL + LOCAL.replace("wayvex", "wayvex-proxy"))
+        lock = LOCAL + LOCAL.replace("wayvex", "wayvex-proxy")
+        self.registry = {}
+        for version, built in (("1.0.0", True), ("2.0.0", False)):
+            key = f"fixture-lib-{version}"
+            checksum = digest(key.encode())
+            lock += (f'[[package]]\nname = "fixture-lib"\nversion = "{version}"\n'
+                     'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                     f'checksum = "{checksum}"\n')
+            self.registry[key] = dict(sha256=checksum, license="MIT", built=built,
+                                      notices=[f"notices/{key}/LICENSE"] if built else [])
+        (self.root / "proxy/Cargo.lock").write_text(lock)
         for source in (*GUIDES.values(), *RUST):
             (self.root / source).parent.mkdir(parents=True, exist_ok=True)
             (self.root / source).write_text(f"fixture {source}\n")
@@ -51,6 +61,8 @@ class AlphaRecord(unittest.TestCase):
                            version=ARGS[2], binaries=self.binaries, rustc=["fixture"])
         self.build = self.package / "BUILD.json"
         self.build.write_bytes(document(self.record))
+        self.inventory = self.package / "REGISTRY.json"
+        self.inventory.write_bytes(document(self.registry))
 
     def check(self, *args, status=1, error=b"Alpha build record mismatch\n"):
         result = subprocess.run(
@@ -115,11 +127,36 @@ class AlphaRecord(unittest.TestCase):
         (self.root / "alias").hardlink_to(self.build)
         self.check()
 
+    def test_registry_matches_only_the_committed_proxy_lock_in_both_modes(self):
+        args = self.second_build()
+        (self.root / "proxy/Cargo.lock").write_bytes(b"uncommitted")
+        first, second = self.registry
+        for options in ((), args):
+            self.inventory.write_bytes(document(self.registry))
+            self.check(*options, status=0)
+            for record in ({first: self.registry[first]},
+                           dict(self.registry, extra=self.registry[first]),
+                           {first: self.registry[second], second: self.registry[first]}):
+                self.inventory.write_bytes(document(record))
+                self.check(*options)
+
+    def test_registry_must_be_present_canonical_and_bounded(self):
+        raw = self.inventory.read_bytes()
+        limit = raw.replace(b"MIT", b"MIT" + b" " * (65536 - len(raw)), 1)
+        self.inventory.write_bytes(limit)
+        self.check(status=0)
+        self.inventory.unlink()
+        self.check()
+        for data in (b"PRIVATE", b"[]\n", raw[:-1], b'{"fixture-lib-1.0.0":null,' + raw[1:],
+                     limit.replace(b"MIT", b"MIT ", 1)):
+            self.inventory.write_bytes(data)
+            self.check()
+
     def test_non_executable_and_linked_inputs(self):
         (self.package / "wayvex").chmod(0o600)
         self.check()
         (self.package / "wayvex").chmod(0o700)
-        for name in ("BUILD.json", "wayvex", "offline", "source/Cargo.lock", "PROXY.md"):
+        for name in ("BUILD.json", "REGISTRY.json", "wayvex", "offline", "source/Cargo.lock", "PROXY.md"):
             with self.subTest(name=name):
                 path = self.package / name
                 saved = path.rename(self.root / "saved")

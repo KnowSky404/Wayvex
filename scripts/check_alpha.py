@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 import re
 import stat
+import tomllib
 
 from check_release import precedence
 from package_alpha import (BINARIES, FIXED_FILES, TARGET, PackageParser, digest, document,
-                           native_record, require)
+                           native_record, registry_checksums, require)
 from report_build import INPUT_ERRORS, MACHINES, REPORT_LIMIT, artifact, committed_file, source
 
 
@@ -54,17 +55,30 @@ def check_inventory(package, files):
             require(entry.relative_to(package) in allowed, "unexpected source entry")
 
 
-def check(package, commit, build=None):
-    require(re.fullmatch(r"[0-9a-f]{64}", commit), "expected full commit ID")
-    path = package / "BUILD.json"
+def read_record(path, limit):
     info = path.lstat()
     require(path.resolve() == path.absolute() and stat.S_ISREG(info.st_mode)
-            and info.st_nlink == 1, "expected a regular build record with one link")
+            and info.st_nlink == 1, "expected a regular record with one link")
     with path.open("rb") as stream:
-        raw = stream.read(REPORT_LIMIT + 1)
-    require(len(raw) <= REPORT_LIMIT, "oversized build record")
+        raw = stream.read(limit + 1)
+    require(len(raw) <= limit, "oversized record")
     record = json.loads(raw.decode("utf-8"), parse_constant=reject_constant)
-    require(document(record) == raw, "noncanonical build record")
+    require(isinstance(record, dict) and document(record) == raw, "noncanonical record")
+    return record
+
+
+def check_registry(package, lock, version):
+    packages = tomllib.loads(lock.decode("utf-8"))["package"]
+    expected = registry_checksums(packages, version)
+    registry = read_record(package / "REGISTRY.json", 64 * 1024)
+    require(registry.keys() == expected.keys(), "registry inventory mismatch")
+    for key, checksum in expected.items():
+        require(registry[key]["sha256"] == checksum, "registry checksum mismatch")
+
+
+def check(package, commit, build=None):
+    require(re.fullmatch(r"[0-9a-f]{64}", commit), "expected full commit ID")
+    record = read_record(package / "BUILD.json", REPORT_LIMIT)
     precedence(record["version"])
     tree = source(commit, record["version"])["tree"]
     require(record["tree"] == tree and record["target"] == TARGET, "wrong build")
@@ -85,6 +99,8 @@ def check(package, commit, build=None):
         expected = committed_file(tree, name)
         observed = artifact(package / destination)
         require(observed["sha256"] == digest(expected), "source input mismatch")
+        if name == "proxy/Cargo.lock":
+            check_registry(package, expected, record["version"])
 
     if build:
         check_inventory(package, files)
