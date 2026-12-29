@@ -87,8 +87,16 @@ def trial(candidate, previous, root):
                 require((result.returncode, result.stdout, result.stderr) == (0, expected, b""), command)
 
         serve(candidate, config, address, origin, blocked)
-        backup.replace(config)
+        # Simulate an incomplete upgrade on restart, with the listener free.
         policy.unlink()
+        for command in ("check", "serve"):
+            result = subprocess.run([candidate, command, config], capture_output=True,
+                                    timeout=TIMEOUT)
+            require((result.returncode, result.stdout, result.stderr)
+                    == (3, b"", b"invalid proxy configuration\n"), f"missing policy: {command}")
+        require(not select.select([origin, blocked], [], [], 0)[0], "dial during failed restart")
+
+        backup.replace(config)
         serve(previous, config, address, origin, blocked)
 
 

@@ -46,11 +46,33 @@ python3 -B scripts/test_first_use.py "$candidate/wayvex" "$previous/wayvex"
 
 Pass requires the expected versions, successful check and inspect while
 the port is occupied, HTTP 200 for the allowed target, HTTP 403 and zero
-connections to the denied target, clean termination and a repeat using
-the restored previous binary and configuration. Use Alpha.4 with Alpha.3,
+connections to the denied target and clean termination. The rehearsal then
+removes the referenced policy. Both `check` and `serve` must exit 3 with
+empty stdout, only `invalid proxy configuration` on stderr and no connection
+to either peer (RC1). After restoring the previous binary and its matching
+configuration, repeat both HTTP checks on the same listener and stop
+cleanly (RC2). Use Alpha.4 with Alpha.3,
 or Alpha.3 with Alpha.2 for the historical rehearsal. A failure returns nonzero.
 Stop on failure and follow the [safety plan](specs/alpha3-safety.md).
 This rehearsal does not count toward the [Beta.1 trials](https://github.com/KnowSky404/Wayvex/issues/81).
+
+### Recover from a failed upgrade
+
+Before switching, retain the verified previous binary pair and a private
+snapshot of its configuration and every referenced file. Confirm the old
+policy still enforces current restrictions. If it would restore revoked
+access, keep the service stopped until a safe configuration is reviewed.
+
+1. Stop the failed instance. Keep traffic paused and confirm the listener
+   is free. Preserve the last known good files separately from staging.
+2. Restore both previous executables and the matching configuration tree
+   together, including relative policy paths. Disable newer signal controls.
+   Verify checksums and both versions. Run `check` with the restored proxy
+   when available (Alpha.3 onward).
+3. Start the restored proxy in isolation. Verify the expected allow and
+   deny decisions with owned loopback peers before resuming use. On any
+   mismatch, stop and follow the [safety plan](specs/alpha3-safety.md).
+   Repeat the failed upgrade in isolation before trying again.
 
 ## Second Alpha candidate (historical)
 
