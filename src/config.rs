@@ -195,9 +195,14 @@ impl Config {
             graph.groups.insert(id.into(), members.into_boxed_slice());
             return Ok(());
         }
-        // Other declarations take at most three arguments.
-        let args: Vec<_> = fields.take(4).collect();
-        match (kind, args.as_slice()) {
+        // A fourth argument is enough to reject either fixed-arity declaration.
+        let mut args = [""; 4];
+        let mut len = 0;
+        for field in fields.take(args.len()) {
+            args[len] = field;
+            len += 1;
+        }
+        match (kind, &args[..len]) {
             ("candidate", args) => {
                 let candidate = match args {
                     ["direct"] => Candidate::Direct,
