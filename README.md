@@ -204,6 +204,10 @@ Reuse that view with `snapshot.explain(&target)` for each
 alone does not validate references or the default. Configuration errors
 are redacted by default. Use public IDs and bound lazy trace consumption.
 
+Use [Alpha.6 health replay](docs/specs/alpha6-health.md) to compare decisions
+for one target over time, including outages and recovery. The Rust API
+accepts up to 64 synthetic frames without probing or retrying connections.
+
 See the [tested example](src/lib.rs) and [phase 2 contract](docs/specs/offline-core.md).
 The fixture parser and request codec remain private test modules.
 
