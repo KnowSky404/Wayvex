@@ -10,25 +10,43 @@ servers, system proxy settings or public targets are needed.
 
 Use the [pinned toolchain and native inputs](DEPENDENCIES.md), the
 locked proxy cache, Python 3.11+ with cryptography and TLS 1.3, curl
-with HTTPS proxy and SOCKS support, GNU nm and a Linux environment
+with HTTPS proxy and SOCKS support, GNU nm, sha256sum and a Linux environment
 supporting procfs, pidfds and strace of owned children. The checked
 environment uses strace 6.13 with `--kill-on-exit`. Run from the root.
 Fail the check if any prerequisite is unavailable.
 
 1. Run the [offline root checks](../README.md#build-and-verify) with a
    separate empty Cargo home. Restore the proxy cache for these steps.
-2. Follow the [proxy build](README.md#build-and-run) and
-   [verification](README.md#verification) instructions, including all
-   Python suites. Keep the proxy target directory separate.
-3. Run the following two additional checks. The task-count test opens
-   sockets, so the ordinary frozen test command skips it. Check that
-   exactly one test runs in the first command. Allow several minutes for
-   the real-time matrix and deadline checks.
+2. Run [proxy verification](README.md#verification) through the frozen
+   build. Keep the same trusted checkout and binary throughout the run.
+3. Only on isolated, owned loopback, run both blocks from the root.
+   Expect eight ignored Rust tests to run, including five DNS transport
+   cases, two session tests and one shutdown-during-load test. Require
+   all seven Python suites to pass. Allow several minutes for real-time
+   deadline checks. Stop on a failure or a count mismatch.
 
 ```sh
-cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored --exact lifecycle::session_tasks_are_joined
-python3 -B proxy/matrix.py proxy/target/debug/wayvex -f
+set -eu
+cargo test --manifest-path proxy/Cargo.toml --target-dir proxy/target --frozen --bin wayvex -- --ignored --test-threads=1
 ```
+
+```sh
+set -eu
+binary=proxy/target/debug/wayvex
+before=$(sha256sum -- "$binary")
+printf '%s\n' "$before"
+for suite in loopback reload_loopback https_loopback auth_loopback dns_loopback dns_matrix matrix
+do
+  python3 -B "proxy/$suite.py" "$binary" -f
+done
+after=$(sha256sum -- "$binary")
+test "$before" = "$after"
+```
+
+For the verified extracted candidate, repeat the second block with
+`binary` set to its absolute proxy path. Record each digest separately.
+The comparison detects a changed file at the end of a run. It assumes
+a private directory with no concurrent writers.
 
 Record the actual base, head, merge preview, tree, tool versions and
 results in the review handoff. A passing run describes that exact build.
@@ -123,15 +141,7 @@ Keep the BAP4 checks above unchanged. The separate [DNS contract](../docs/specs/
 also needs the five opt-in Rust DNS tests, [D3 CLI cases](dns_loopback.py),
 the DNS session test and the [D4 matrix](dns_matrix.py). Use only an
 isolated Linux host with owned, non-forwarding UDP and TCP loopback peers.
-From the repository root run the following against the same revision.
-For an optimized build, repeat the Python checks with its binary path.
-
-```sh
-cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored dns::tests::loopback
-cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored --exact lifecycle::dns_waiters_share_the_session_cap_and_cancel_on_stop
-python3 -B proxy/dns_loopback.py proxy/target/debug/wayvex
-python3 -B proxy/dns_matrix.py proxy/target/debug/wayvex -f
-```
+The [reproduction steps](#reproduce) include all these checks.
 
 Each configuration starts a fresh process with a single grant. Pair A
 with an IPv6 DNS peer and AAAA with an IPv4 peer. Cross the six ingress
@@ -174,15 +184,10 @@ reuse. Keep the original matrix's zero-DNS assertions for legacy routes.
 
 ## Alpha.4 replacement and counters
 
-On an isolated Linux host run the following from the repository root.
-
-```sh
-cargo test --manifest-path proxy/Cargo.toml --frozen --bin wayvex -- --ignored --exact control::tests::shutdown_during_load_drops_the_result_without_waiting
-python3 -B proxy/reload_loopback.py proxy/target/debug/wayvex
-```
-
-Check for exactly one Rust test and all replacement cases. Repeat the
-Python suite with the extracted candidate. See the [contract](../docs/specs/alpha4-runtime.md).
+Confirm the Rust shutdown-during-load test and all
+[replacement cases](reload_loopback.py) passed in the [run above](#reproduce).
+Repeat the Python suites with the extracted candidate.
+See the [contract](../docs/specs/alpha4-runtime.md).
 
 ## Beta.1 controlled trials
 

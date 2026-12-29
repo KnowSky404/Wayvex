@@ -34,9 +34,9 @@ code and fixtures. To reproduce, run this in each clean source checkout
 with its pinned toolchain and locked proxy cache.
 
 ```sh
-cargo test --frozen --test cli --test cli_policy --test cli_trace
-cargo test --frozen --manifest-path proxy/Cargo.toml
-cargo test --frozen --manifest-path proxy/Cargo.toml --bin wayvex -- --ignored --test-threads=1
+cargo test --frozen --target-dir target --test cli --test cli_policy --test cli_trace
+cargo test --frozen --target-dir proxy/target --manifest-path proxy/Cargo.toml
+cargo test --frozen --target-dir proxy/target --manifest-path proxy/Cargo.toml --bin wayvex -- --ignored --test-threads=1
 ```
 
 Use owned loopback for the last command. Compare the shared CLI tests
