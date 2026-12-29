@@ -237,6 +237,15 @@ Supply only shared route IDs and omit latency when either input is v1.
 The result contains only changed decisions in input order. A failed batch
 returns no partial results and never changes active or staged data.
 
+### Manage a policy from a local Rust client
+
+Keep one [`Manager`](src/management.rs) in the trusted host. Give readers
+immutable generations. Stage a complete v1 or v2 policy, compare decisions
+and explicitly activate or discard it. The manager keeps one checkpoint
+for [guarded rollback](docs/specs/alpha8-management.md). A restore gets a
+new identity. Refresh readers after every change. This API runs in memory
+and does not reconfigure a running proxy.
+
 ## Release checks
 
 Run `wayvex --version` to read the package version compiled into the binary.

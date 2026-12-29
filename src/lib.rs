@@ -20,6 +20,7 @@ pub mod generation;
 pub mod import;
 pub mod lease;
 mod lint;
+pub mod management;
 mod matcher;
 mod policy;
 mod strategy;
