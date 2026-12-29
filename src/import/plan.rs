@@ -113,6 +113,7 @@ fn select<'a>(
     members: &[&'a str],
     children: &[usize],
     choices: &[Option<Choice>],
+    imported: Option<&Choice>,
     inputs: &mut Vec<strategy::Member<'a>>,
 ) -> Result<Choice, ErrorKind> {
     let child = |i: usize| choices[children[i]].as_ref().ok_or(InvalidGraph);
@@ -133,7 +134,14 @@ fn select<'a>(
             }
             return propagate(0, 0..children.len());
         }
-        Mode::Explicit(id) => strategy::Strategy::Explicit(id),
+        Mode::Explicit(id) => {
+            // B03 already resolved the unique member on import. Its position is
+            // immutable, but the selected child's outcome belongs to this frame.
+            if let Some(pin) = imported {
+                return propagate(pin.examined.start, pin.examined.clone());
+            }
+            strategy::Strategy::Explicit(id)
+        }
         Mode::Latency => strategy::Strategy::MinLatency,
     };
 
@@ -235,7 +243,7 @@ fn evaluate(
     body: &Body<'_>,
     topology: &Topology,
     now: u64,
-    samples: Option<&super::scenario::Samples<'_>>,
+    scenario: Option<(&Plan, &super::scenario::Samples<'_>)>,
 ) -> Result<Vec<Option<Choice>>, ErrorKind> {
     let mut choices = vec![None; body.rows.len()];
     // Reuse capacity within this evaluation, never across snapshots.
@@ -244,8 +252,8 @@ fn evaluate(
         let choice = match &body.rows[index].item {
             Item::Candidate { id, value } => {
                 let replacement;
-                let candidate = match (value, samples) {
-                    (Candidate::Route(_), Some(map)) => {
+                let candidate = match (value, scenario) {
+                    (Candidate::Route(_), Some((_, map))) => {
                         replacement =
                             Candidate::Route(map.get(id).map(|s| super::syntax::Sample {
                                 at: s.at,
@@ -263,6 +271,7 @@ fn evaluate(
                 members,
                 &topology.children[index],
                 &choices,
+                scenario.and_then(|(plan, _)| plan.choices[index].as_ref()),
                 &mut inputs,
             )?,
             _ => return Err(InvalidGraph),
@@ -415,7 +424,7 @@ impl<'a> ScenarioPlan<'a> {
         now: u64,
         samples: &super::scenario::Samples<'_>,
     ) -> Result<Option<Outcome<'_>>, ErrorKind> {
-        let choices = evaluate(&self.body, &self.topology, now, Some(samples))?;
+        let choices = evaluate(&self.body, &self.topology, now, Some((self.plan, samples)))?;
         let fallback = choices[self.plan.default].as_ref().ok_or(InvalidGraph)?;
         Ok(fallback
             .available()
