@@ -52,7 +52,7 @@ class AlphaRecord(unittest.TestCase):
         self.build = self.package / "BUILD.json"
         self.build.write_bytes(document(self.record))
 
-    def check(self, *args, status=1):
+    def check(self, *args, status=1, error=b"Alpha build record mismatch\n"):
         result = subprocess.run(
             [sys.executable, "-B", SCRIPT, *(args or (self.package, self.commit))],
             cwd=self.root, env=self.env, capture_output=True, timeout=10,
@@ -62,7 +62,15 @@ class AlphaRecord(unittest.TestCase):
         if status == 2:
             self.assertNotIn(b"PRIVATE", result.stderr)
         else:
-            self.assertEqual(result.stderr, b"Alpha build record mismatch\n" if status else b"")
+            self.assertEqual(result.stderr, error if status else b"")
+
+    def test_package_parent_component_is_distinct_from_embedded_dots(self):
+        parent = self.package / "offline/.."
+        self.check(parent, self.commit, error=b"use a package path without '..' components\n")
+        self.check(parent, status=2)
+        self.check(self.package.name, self.commit, status=0)
+        renamed = self.package.rename(self.root / "PRIVATE..archive")
+        self.check(renamed.name, self.commit, status=0)
 
     def test_committed_inputs_and_cli_contract(self):
         self.lock.write_bytes(b"uncommitted")
