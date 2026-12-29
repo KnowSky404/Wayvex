@@ -317,14 +317,17 @@ mod tests {
     use crate::config::{self, Sample};
 
     #[test]
-    fn groups_share_the_declared_candidate_name_without_collapsing_visits() {
-        let input = "wayvex 1 0 0\ncandidate a direct\ngroup g a a\ngroup h a\ndefault g";
+    fn groups_share_names_without_collapsing_visits() {
+        let input =
+            "wayvex 1 0 0\ngroup early a a\ncandidate a direct\ngroup g a a\ngroup h a\ndefault g";
         let graph = config::parse(input).unwrap().graph;
         let (name, _) = graph.candidates.get_key_value("a").unwrap();
+        let early = &graph.groups["early"];
+        assert_eq!(early.len(), 2);
+        assert!(Arc::ptr_eq(&early[0], &early[1]));
         assert_eq!(graph.groups["g"].len(), 2);
-        for member in graph.groups.values().flatten() {
-            assert!(Arc::ptr_eq(member, name));
-        }
+        assert!(Arc::ptr_eq(&graph.groups["g"][0], name));
+        assert!(Arc::ptr_eq(&graph.groups["h"][0], name));
     }
 
     #[test]

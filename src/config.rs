@@ -191,15 +191,16 @@ impl Config {
             if count == 0 {
                 return Err(format!("empty group {id}"));
             }
-            let mut members = Vec::with_capacity(count);
-            // Reuse known candidate names. Forward references and child groups
-            // remain valid and are resolved in the usual compilation order.
-            members.extend(
-                fields.map(|name| match graph.candidates.get_key_value(name) {
-                    Some((id, _)) => Arc::clone(id),
-                    None => Arc::from(name),
-                }),
-            );
+            // Share a run even before its declaration. Never collapse visits
+            // or resolve unknown references until graph compilation.
+            let mut members: Vec<Arc<str>> = Vec::with_capacity(count);
+            for name in fields {
+                let shared = members
+                    .last()
+                    .filter(|id| id.as_ref() == name)
+                    .or_else(|| graph.candidates.get_key_value(name).map(|(id, _)| id));
+                members.push(shared.cloned().unwrap_or_else(|| Arc::from(name)));
+            }
             graph.groups.insert(id.into(), members.into_boxed_slice());
             return Ok(());
         }
