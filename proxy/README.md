@@ -59,7 +59,7 @@ commands and help retain their exact output.
 
 ## Explicit loopback DNS
 
-The Alpha.2 candidate adds [DNS grants](../docs/specs/alpha2-dns.md).
+[Alpha.2](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2) adds [DNS grants](../docs/specs/alpha2-dns.md).
 The published Alpha.1 binary cannot read these settings. Use an isolated
 host with an owned, non-forwarding DNS fixture and synthetic TCP origins.
 UDP and TCP must reach the same fixture. DNS here is unauthenticated.

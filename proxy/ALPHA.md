@@ -1,14 +1,15 @@
-# Wayvex 0.2.0-alpha.2 · unsigned test candidate
+# Wayvex 0.2.0-alpha.2 · unsigned preview
 
 Use only on an isolated, trusted Linux x86-64 GNU host. The checked build
 uses Debian 13, glibc 2.41, libgcc_s and the system dynamic loader.
 No installer, public service, Windows, macOS or mobile support is claimed.
-This preview carries no signature or release approval.
+This preview is unsigned.
 
 ## Check and run
 
-Obtain the expected archive SHA-256 separately from the review handoff.
-Compare it before unpacking into a fresh private directory. From the
+Download the archive and SHA256SUMS from the [Alpha.2 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2).
+Run `sha256sum -c SHA256SUMS` in the download directory. Stop on failure.
+Unpack the verified archive into a fresh private directory. From the
 extracted top level run the following commands.
 
 ```sh
