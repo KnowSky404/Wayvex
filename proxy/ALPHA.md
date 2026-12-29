@@ -15,7 +15,7 @@ extracted top level run the following commands. Require all checksums
 to pass and both versions to read `0.2.0-alpha.4`. Stop on any mismatch.
 
 ```sh
-sha256sum --check --quiet SHA256SUMS &&
+sha256sum --check --strict --quiet SHA256SUMS &&
   ./offline/wayvex --version &&
   ./wayvex --version
 ```
