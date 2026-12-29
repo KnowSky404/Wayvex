@@ -15,8 +15,11 @@ supporting procfs, pidfds and strace of owned children. The checked
 environment uses strace 6.13 with `--kill-on-exit`. Run from the root.
 Fail the check if any prerequisite is unavailable.
 
-1. Run the [offline root checks](../README.md#build-and-verify) with a
-   separate empty Cargo home. Restore the proxy cache for these steps.
+1. Run the [offline root checks](../README.md#build-and-verify) in a
+   subshell. After selecting the pinned toolchain, set
+   `export CARGO_TARGET_DIR="$PWD/target"` and use a separate empty Cargo
+   home there. Return to the original shell with its prefetched proxy cache
+   before the next step.
 2. Run [proxy verification](README.md#verification) through the frozen
    build. Keep the same trusted checkout and binary throughout the run.
 3. Only on isolated, owned loopback, run both blocks from the root.
