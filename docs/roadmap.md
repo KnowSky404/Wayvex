@@ -7,23 +7,40 @@ verify that the proxy honors it.
 
 ## Available today
 
-- The default CLI validates and explains v1 policy offline. The Rust library
-  also imports v2, compares staged generations and evaluates synthetic health
-  data. The Alpha.4 candidate supports [same-listener replacement](specs/alpha4-runtime.md).
-- [Alpha.1](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
-  added an optional TCP proxy with HTTP/1.1, CONNECT, HTTPS proxy hops,
-  SOCKS5, a mixed listener, hop authentication and at most one upstream.
-- [Alpha.2](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2)
-  added opt-in A or AAAA resolution for explicitly granted .test names,
-  ports and loopback addresses through an owned, non-forwarding fixture.
-  The [preview](../proxy/ALPHA.md) is unsigned and limited to isolated
-  Linux x86-64 GNU tests. Keep all endpoints on owned loopback.
+Use the matching guide for your build. Both executables validate and
+explain v1 policies offline. Only the proxy at the archive root supports
+the extra commands below. Keep all endpoints on owned loopback.
+
+| Build | Proxy capabilities | Guide |
+| --- | --- | --- |
+| [Alpha.2 public preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2) | `serve` with optional DNS for explicitly granted `.test` names via an owned, non-forwarding fixture | [Alpha.2 instructions](https://github.com/KnowSky404/Wayvex/blob/v0.2.0-alpha.2/proxy/ALPHA.md) |
+| Alpha.3 private build | Adds `check` and `inspect` before startup | [First-use trial](releases.md#automated-first-use) |
+| Alpha.4 source candidate | Adds [reload and counters](specs/alpha4-runtime.md) | [Candidate instructions](../proxy/ALPHA.md) |
+
+The unsigned previews are for isolated Linux x86-64 GNU tests. Disable
+SIGHUP and SIGUSR1 automation before rolling back from Alpha.4. Restore
+both binaries and the matching configuration together only if the older
+setup still enforces all required restrictions.
+[Alpha.1](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
+introduced HTTP, HTTPS and SOCKS5 proxy support with at most one
+upstream. It predates DNS grants.
+
+The current Rust library also supports v2 imports, staged comparisons
+and synthetic health replay. These are offline APIs. The proxy still
+reads v1 policy files.
 
 ## Planned outcomes
 
-Use the [milestones](https://github.com/KnowSky404/Wayvex/milestones) to
-track acceptance. The sequence below carries no delivery dates or authority
-to expand network access, merge changes or publish releases.
+The [RC milestone](https://github.com/KnowSky404/Wayvex/milestone/9)
+closed after [source compatibility and recovery checks](https://github.com/KnowSky404/Wayvex/issues/76).
+[Milestones](https://github.com/KnowSky404/Wayvex/milestones) track
+acceptance separately from released versions. The next open item is
+[1.0 distribution and maintenance](https://github.com/KnowSky404/Wayvex/issues/77).
+Stable publication requires a verified signer, private reporting channel,
+security responders and support commitments. See the
+[distribution policy](distribution.md) and [security policy](../SECURITY.md).
+The roadmap sets no dates and grants no authority to expand network
+access, merge changes or publish releases.
 
 | Stage | User outcome | Evidence required to proceed |
 | --- | --- | --- |
