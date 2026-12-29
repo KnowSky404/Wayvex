@@ -235,6 +235,15 @@ are 24 successes, 6 usage errors, 134 invalid inputs and 6 unavailable.
 These digests identify the local run only. Preserve the driver for review
 or re-establish and review an equivalent corpus if the local inputs expire.
 
+The reviewed replacement corpus is now in [check_v1.py](../../scripts/check_v1.py).
+From the repository root run `python3 -B scripts/check_v1.py REFERENCE CANDIDATE`
+with paths to two distinct, trusted local **offline** executables. Use a
+known-good v1-compatible build as the reference. The script runs both
+programs directly without isolation and reports the first differing case.
+Record both build identities with the result. This reproduces the totals
+above with synthetic inputs, without claiming the original driver digest.
+Keep the Rust goldens and API checks alongside this opt-in comparison.
+
 After acceptance, the integration lead alone owns the spec, README,
 `src/lib.rs`, `src/import.rs`, private adapters and any required B02–B04
 integration edits. Delegate external acceptance to a separate worktree
