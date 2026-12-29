@@ -95,9 +95,11 @@ inputs independently before any trial.
 | Alpha.4 | `d67babe3e90a8473ae210563c9f51c930c4550e38a63ac1aca344920db322499` |
 | Alpha.3 | `614464a57a4d2881df84ed60f464b82158e268391644299f54227664c9b4fb80` |
 
-No human data was collected. Independent first use remains **0/3** at
-this baseline. Keep [#81](https://github.com/KnowSky404/Wayvex/issues/81)
-and Beta.1 open. Obtain consent before recording any timings or blockers.
+The product owner accepted Beta.1 and waived the three-person trial for
+this milestone only. [#81](https://github.com/KnowSky404/Wayvex/issues/81)
+closed by waiver with **0/3** observed completions. No human data was
+collected. First-use usability remains unverified. For future trials,
+obtain consent before recording any timings or blockers.
 Review setup failures first if participants cannot reach diagnosis.
 Pause trials on unexpected access, disclosure or failed recovery, follow
 the [safety plan](specs/alpha3-safety.md) and retest before resuming.

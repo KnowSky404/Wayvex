@@ -33,7 +33,7 @@ to expand network access, merge changes or publish releases.
 | Alpha.6 | [Replay choices as health changes](specs/alpha6-health.md) | Test stale signals, outages, recovery and bounded failover. |
 | Alpha.7 | [Hold UDP and VLESS over REALITY pending evidence](specs/alpha7-proposals.md) | Require a demonstrated need, separate contract, security review and isolated interoperability tests for each. |
 | Alpha.8 | [Manage policies from a local Rust client](specs/alpha8-management.md) | Test management access controls, versioned imports, migration and rollback. |
-| Beta.1 | [Measure recovery under load](beta1-baseline.md) and [observe first use](beta1-first-use.md) | Complete [three independent first-use trials](https://github.com/KnowSky404/Wayvex/issues/81) with consent. Measure latency, resource limits and recovery under load. Triage trial failures. |
+| Beta.1 | [Measure recovery under load](beta1-baseline.md) and [observe first use](beta1-first-use.md) | Load and recovery measured. Owner waived [the human trial](https://github.com/KnowSky404/Wayvex/issues/81) for Beta.1 only (0/3 observed). |
 | Beta.2 | Install and upgrade on qualified platforms | Publish results per platform for clean installation, upgrade and rollback. |
 | RC | Rely on stable interfaces | Freeze compatibility rules, resolve critical audit findings and rehearse recovery. |
 | 1.0 | Maintain supported installations | Verify signatures and upgrades, document security response, support periods and deprecation policy. |

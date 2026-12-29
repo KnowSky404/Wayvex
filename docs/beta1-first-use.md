@@ -2,6 +2,9 @@
 
 B3 · Revision 1 · [#81](https://github.com/KnowSky404/Wayvex/issues/81)
 
+The owner waived this trial for Beta.1 only. No human completion was
+recorded. Retain this protocol for future consented trials.
+
 ## Coordinator preparation
 
 Invite three people who have never used Wayvex. Run separate sessions with
@@ -176,7 +179,5 @@ explanation, recovery or help. Keep no participant identifiers or timestamps.
 | Diagnose | | |
 | Restore and stop | | |
 
-The goal is three independent completions of all five steps without help.
-Keep [#81](https://github.com/KnowSky404/Wayvex/issues/81) open until
-human evidence supports that conclusion. Review repeated blockers before
-another round. This protocol records no trial results.
+For future trials, count only independent completions of all five steps
+without help. Review repeated blockers before another round.
