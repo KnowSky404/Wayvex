@@ -37,19 +37,22 @@ class AlphaRecord(unittest.TestCase):
             key = f"fixture-lib-{version}"
             crate = self.cache / (key + ".crate")
             notices = []
+            license_id = "MIT" if built else "Apache-2.0"
+            manifest = (f'[package]\nname = "fixture-lib"\nversion = "{version}"\n'
+                        f'license = "{license_id}"\n')
             with tarfile.open(crate, "w:gz") as archive:
-                for name in ("nested/LICENSE-MIT", "NOTICE", "src/lib.rs"):
+                for name in ("nested/LICENSE-MIT", "NOTICE", "src/lib.rs", "Cargo.toml"):
                     entry = tarfile.TarInfo(f"{key}/{name}")
-                    data = name.encode()
+                    data = manifest.encode() if name == "Cargo.toml" else name.encode()
                     entry.size = len(data)
                     archive.addfile(entry, io.BytesIO(data))
-                    if built and name != "src/lib.rs":
+                    if built and name in ("nested/LICENSE-MIT", "NOTICE"):
                         notices.append(f"notices/{entry.name}")
             checksum = digest(crate.read_bytes())
             lock += (f'[[package]]\nname = "fixture-lib"\nversion = "{version}"\n'
                      'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
                      f'checksum = "{checksum}"\n')
-            self.registry[key] = dict(sha256=checksum, license="MIT", built=built,
+            self.registry[key] = dict(sha256=checksum, license=license_id, built=built,
                                       notices=sorted(notices))
         (self.root / "proxy/Cargo.lock").write_text(lock)
         for source in (*GUIDES.values(), *RUST):
@@ -256,6 +259,19 @@ class AlphaRecord(unittest.TestCase):
         crate = self.cache / (built + ".crate")
         # Trailing bytes change the digest without changing the tar members.
         crate.write_bytes(crate.read_bytes() + b"PRIVATE")
+        self.check(*args)
+
+    def test_second_build_checks_licenses_even_for_inactive_crates(self):
+        args = self.second_build()
+        for key, item in self.registry.items():
+            with self.subTest(crate=key):
+                wrong = {**self.registry, key: dict(item, license="BSD-2-Clause")}
+                self.inventory.write_bytes(document(wrong))
+                self.check(status=0)
+                self.check(*args)
+        self.inventory.write_bytes(document(self.registry))
+        unused = self.cache / "fixture-lib-2.0.0.crate"
+        unused.write_bytes(unused.read_bytes() + b"PRIVATE")
         self.check(*args)
 
     def test_native_record_is_required_only_for_second_build(self):

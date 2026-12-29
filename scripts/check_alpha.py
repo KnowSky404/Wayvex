@@ -68,16 +68,27 @@ def read_record(path, limit):
     return record
 
 
+def check_license(crate, key, entry):
+    require(artifact(crate)["sha256"] == entry["sha256"], "crate mismatch")
+    with tarfile.open(crate, "r:gz") as archive:
+        manifest, = (item for item in archive if item.name == f"{key}/Cargo.toml")
+        require(manifest.isfile(), "expected regular crate manifest")
+        package = tomllib.load(archive.extractfile(manifest))["package"]
+    require(package["name"] + "-" + package["version"] == key, "wrong crate manifest")
+    declared = package["license"]
+    require(isinstance(declared, str) and declared.strip() and declared == entry["license"],
+            "license mismatch")
+
+
 def check_notices(package, registry, output):
     cache = output.resolve(strict=True) / "cache/registry/cache" / INDEX
     paths = set()
     for key, entry in registry.items():
+        check_license(cache / (key + ".crate"), key, entry)
         if entry["built"] is False:
             require(entry["notices"] == [], "inactive crate notices")
             continue
         require(entry["built"] is True, "invalid build flag")
-        crate = cache / (key + ".crate")
-        require(artifact(crate)["sha256"] == entry["sha256"], "crate mismatch")
         originals = dict(notices(cache, key))
         require(originals and sorted(originals) == entry["notices"], "notice list mismatch")
         for name, data in originals.items():
