@@ -138,6 +138,8 @@ fn run(args: &[OsString]) -> Result<u8, String> {
         Mode::Summary | Mode::Trace => ErrorMode::Redacted,
     };
     let document = Document::parse_with_errors(&input, errors)?;
+    // The document owns its data. Release the source before allocating snapshot choices.
+    drop(input);
     let snapshot = document.snapshot()?;
     let Some(target) = target else {
         if mode == Mode::Summary {
