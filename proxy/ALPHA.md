@@ -102,9 +102,15 @@ rotation, acknowledgement and recovery. Disable signals before downgrading.
 
 Stop both test processes with Ctrl-C to clear the proxy cache. Stop any
 separate DNS fixture, remove explicit client proxy settings and discard
-temporary credentials. Restore the reviewed Alpha.3 binary and its matching
-configuration. Remove reload and statistics signals from scripts. Use `./offline/wayvex` for
-offline-only work. Keep a listener stopped when required authentication
+temporary credentials. Disable reload and statistics signals before restarting
+an older version. Restore both retained Alpha.2 executables and their matching
+files. Use Alpha.3 only if upgrading from that private candidate. Alpha.2
+lacks `check` and `inspect`. Confirm both versions and repeat the allowed
+and denied requests on owned loopback before resuming. Keep the proxy
+stopped if the previous configuration would restore revoked access.
+
+Use `./offline/wayvex` for offline-only work.
+Keep a listener stopped when required authentication
 is unavailable. No service installation or host configuration is needed.
 
 The archive includes Wayvex source for both release binaries under

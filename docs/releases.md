@@ -28,8 +28,8 @@ installation, upgrade and rollback. The milestone does not publish a build.
 0.2.0-alpha.4 adds [local control signals](specs/alpha4-runtime.md) to
 the optional Linux proxy. Existing files need no migration. SIGHUP now
 requests replacement and SIGUSR1 prints totals. Review supervisor signals
-before upgrading. Disable both signals before restoring the Alpha.3 binary
-and its matching files. No tag or publication is implied.
+before upgrading. Disable both signals before restoring either earlier
+version and its matching files. No tag or publication is implied.
 
 ## Third Alpha candidate (historical)
 
@@ -56,8 +56,10 @@ removes the referenced policy. Both `check` and `serve` must exit 3 with
 empty stdout, only `invalid proxy configuration` on stderr and no connection
 to either peer (RC1). After restoring the previous binary and its matching
 configuration, repeat both HTTP checks on the same listener and stop
-cleanly (RC2). Use Alpha.4 with Alpha.3,
-or Alpha.3 with Alpha.2 for the historical rehearsal. A failure returns nonzero.
+cleanly (RC2). For public upgrades use Alpha.4 with the retained
+[Alpha.2 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2).
+Alpha.3 was private. Testers with that archive can also rehearse Alpha.4
+to Alpha.3 and Alpha.3 to Alpha.2. A failure returns nonzero.
 Stop on failure and follow the [safety plan](specs/alpha3-safety.md).
 This rehearsal does not count toward the [Beta.1 trials](https://github.com/KnowSky404/Wayvex/issues/81).
 
