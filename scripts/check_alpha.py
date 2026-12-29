@@ -7,7 +7,8 @@ import re
 import stat
 
 from check_release import precedence
-from package_alpha import BINARIES, FIXED_FILES, TARGET, PackageParser, digest, document, require
+from package_alpha import (BINARIES, FIXED_FILES, TARGET, PackageParser, digest, document,
+                           native_record, require)
 from report_build import INPUT_ERRORS, MACHINES, REPORT_LIMIT, artifact, committed_file, source
 
 
@@ -15,17 +16,18 @@ def reject_constant(_):
     raise ValueError("nonfinite JSON number")
 
 
-def build_sources(checkout, output, binaries):
-    """Read the two simple, absolute dep-info rules from a trusted D5 build."""
+def build_sources(checkout, output, record):
+    """Check trusted D5 artifacts and read both absolute dep-info rules."""
     checkout = checkout.resolve(strict=True)
     output = output.resolve(strict=True)
+    require(record["native"] == native_record(output / "target/release"), "native mismatch")
     names = set()
     for role, folder, required in (
         ("wayvex", "target", {"proxy/src/main.rs"}),
         ("offline/wayvex", "offline", {"src/main.rs", "src/lib.rs"}),
     ):
         binary = output / folder / "release/wayvex"
-        require(artifact(binary)["sha256"] == binaries[role], "different executable")
+        require(artifact(binary)["sha256"] == record["binaries"][role], "different executable")
         dep = binary.with_suffix(".d")
         require(stat.S_ISREG(dep.lstat().st_mode), "expected regular dep-info")
         rule, = dep.read_text(encoding="utf-8").splitlines()
@@ -77,7 +79,7 @@ def check(package, commit, build=None):
 
     files = FIXED_FILES.copy()
     if build:
-        for name in build_sources(*build, binaries):
+        for name in build_sources(*build, record):
             files[f"source/{name}"] = name
     for destination, name in files.items():
         expected = committed_file(tree, name)
@@ -92,7 +94,7 @@ def main():
     parser = PackageParser(prog="check_alpha.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("commit", help="reviewed full Git SHA-256 commit ID")
     parser.add_argument("--build", nargs=2, type=Path, metavar=("CHECKOUT", "OUTPUT"),
-                        help="compare binaries and Rust sources with a trusted second build")
+                        help="compare artifacts and Rust sources with a trusted second build")
     args = parser.parse_package()
     try:
         check(args.package, args.commit, args.build)

@@ -14,6 +14,7 @@ import tomllib
 
 from check_candidate import check_checkout, git
 from check_release import check_proxy_lock, manifest_version, source_version
+from report_build import artifact
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-gnu"
@@ -193,6 +194,12 @@ def verify_archive(output, name, files):
         require(len(tail) >= 2 * tarfile.BLOCKSIZE and not any(tail), "invalid archive end")
 
 
+def native_record(release):
+    native, = release.glob("build/**/out/libaws_lc_*_crypto.a")
+    require(native.name == "libaws_lc_0_48_0_crypto.a", "unexpected native provider")
+    return {native.name: artifact(native)["sha256"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cache", type=Path, help="trusted prefetched Cargo home")
@@ -226,8 +233,6 @@ def main():
     release, compiled = compile_cli(dict(env, CARGO_TARGET_DIR=str(out / "target"),
                                          RUSTC_WRAPPER=str(ROOT / "scripts/alpha_rustc.py")),
                                     ROOT / "proxy", "wayvex-proxy", version)
-    native, = release.glob("build/**/out/libaws_lc_*_crypto.a")
-    require(native.name == "libaws_lc_0_48_0_crypto.a", "unexpected native provider")
     files = {"wayvex": (release / "wayvex").read_bytes(),
              "offline/wayvex": (offline / "wayvex").read_bytes()}
     for destination, name in FIXED_FILES.items():
@@ -235,7 +240,7 @@ def main():
     files["BUILD.json"] = document({
         "version": version, "tree": tree.decode(), "target": TARGET,
         "rustc": rustc.splitlines(), "cargo": cargo,
-        "native": {native.name: digest(native.read_bytes())},
+        "native": native_record(release),
         "binaries": {path: digest(files[path]) for path in BINARIES},
     })
     files["REGISTRY.json"] = dependencies(env, checksums, compiled, files)

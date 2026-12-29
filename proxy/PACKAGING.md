@@ -110,13 +110,16 @@ the publisher or prove how the binaries were built.
 
 Keep the second checkout and output in their original locations. With
 `--build`, the checker compares both executable digests against that trusted
-build. It reads the two Cargo `wayvex.d` files to check the exact inventory
+build. It also requires the AWS-LC static library name and SHA-256 in
+BUILD.json to match the single provider archive under the second build's
+`target/release/build/`. Keep that archive in place.
+It reads the two Cargo `wayvex.d` files to check the exact inventory
 under `source/` and compares each Rust file with the reviewed Git tree.
 This assumes the pinned build's single-line dep-info format. Without
 `--build` only the record, fixed files and packaged binaries are checked.
 
-Confirm dynamic dependencies and the AWS-LC static library hash
-independently. Compare REGISTRY.json to the
+Confirm dynamic dependencies independently. If omitting `--build`,
+compare the AWS-LC static library hash manually. Compare REGISTRY.json to the
 lock and actual Cargo build graph. Verify all referenced notices against
 the archives, including AWS-LC and fiat-crypto, Rust library notices and
 the MPL source offer. Record hashes and sizes outside the package.
