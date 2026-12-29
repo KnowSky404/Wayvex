@@ -54,7 +54,7 @@ class GlibcScreen(unittest.TestCase):
             ])
             self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
 
-    def invoke(self, args, results, status):
+    def invoke(self, args, results, status, error=None):
         with (patch("sys.argv", ["check_glibc.py", *args]),
               patch("sys.stdout", new_callable=io.StringIO) as out,
               patch("sys.stderr", new_callable=io.StringIO) as err,
@@ -66,7 +66,16 @@ class GlibcScreen(unittest.TestCase):
             else:
                 cli.main()
             self.assertNotIn("PRIVATE", out.getvalue() + err.getvalue())
+            if error is not None:
+                self.assertEqual(err.getvalue(), error)
             return out.getvalue(), inspect.call_args_list
+
+    def test_package_parent_component_stops_before_inspection(self):
+        parent = "PRIVATE/../package"
+        error = "use a package path without '..' components\n"
+        self.assertEqual(self.invoke([parent, "2.38"], [], 1, error), ("", []))
+        self.assertEqual(self.invoke([parent], [], 2), ("", []))
+        self.invoke(["PRIVATE..archive", "2.38"], [(2, 38), (2, 36)], 0)
 
     def test_equality_passes_and_either_excess_still_reports_both(self):
         package = Path("PRIVATE")

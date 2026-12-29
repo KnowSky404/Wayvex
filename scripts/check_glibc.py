@@ -1,11 +1,10 @@
 """Compare both verified Linux x86-64 package binaries with a glibc baseline."""
 
-import argparse
 import os
-from pathlib import Path
 import re
 import subprocess
 
+from package_alpha import PackageParser
 from report_build import MACHINES, artifact
 
 
@@ -60,16 +59,10 @@ def inspect(path):
     return required_version(result.stdout.decode("ascii"))
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        self.exit(2, self.format_usage())
-
-
 def main():
-    parser = Parser(prog="check_glibc.py", description=__doc__)
-    parser.add_argument("package", type=Path)
+    parser = PackageParser(prog="check_glibc.py", description=__doc__)
     parser.add_argument("baseline", help="target glibc version, e.g. 2.36")
-    args = parser.parse_args()
+    args = parser.parse_package()
     try:
         baseline = version(args.baseline)
         proxy = inspect(args.package / "wayvex")

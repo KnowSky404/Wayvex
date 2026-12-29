@@ -1,6 +1,5 @@
 """Compare an already verified, extracted Alpha package with a reviewed commit."""
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -8,7 +7,7 @@ import re
 import stat
 
 from check_release import precedence
-from package_alpha import BINARIES, FIXED_FILES, TARGET, digest, document, require
+from package_alpha import BINARIES, FIXED_FILES, TARGET, PackageParser, digest, document, require
 from report_build import INPUT_ERRORS, MACHINES, REPORT_LIMIT, artifact, committed_file, source
 
 
@@ -89,18 +88,12 @@ def check(package, commit, build=None):
         check_inventory(package, files)
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        self.exit(2, self.format_usage())
-
-
 def main():
-    parser = Parser(prog="check_alpha.py", description=__doc__, allow_abbrev=False)
-    parser.add_argument("package", type=Path)
+    parser = PackageParser(prog="check_alpha.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("commit", help="reviewed full Git SHA-256 commit ID")
     parser.add_argument("--build", nargs=2, type=Path, metavar=("CHECKOUT", "OUTPUT"),
                         help="compare binaries and Rust sources with a trusted second build")
-    args = parser.parse_args()
+    args = parser.parse_package()
     try:
         check(args.package, args.commit, args.build)
     except INPUT_ERRORS:

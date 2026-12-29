@@ -32,6 +32,24 @@ FIXED_FILES = {
 }
 
 
+class PackageParser(argparse.ArgumentParser):
+    """Shared, path-redacting CLI for checks on extracted packages."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.add_argument("package", type=Path, help="extracted directory without '..' components")
+
+    def error(self, message):
+        self.exit(2, self.format_usage())
+
+    def parse_package(self):
+        args = self.parse_args()
+        # Normalizing first could hide a symlink in a discarded component.
+        if ".." in args.package.parts:
+            self.exit(1, "use a package path without '..' components\n")
+        return args
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)

@@ -77,6 +77,9 @@ tree ID so equivalent merge commits can reproduce identical bytes.
 Check the package inventory before extraction. Reject unexpected paths,
 links, duplicates, test data, configuration, credentials and build caches.
 In a fresh private directory unpack only the verified local archive.
+Pass both checkers a package directory without symlinks or `..` components.
+If a parent component is reported (exit 1), use the full trusted path
+from extraction. Neither checker prints the supplied path.
 
 ```sh
 mkdir "$work/check"
