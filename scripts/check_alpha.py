@@ -8,7 +8,7 @@ import re
 import stat
 
 from check_release import precedence
-from package_alpha import BINARIES, TARGET, digest, document, require
+from package_alpha import BINARIES, FIXED_FILES, TARGET, digest, document, require
 from report_build import INPUT_ERRORS, MACHINES, REPORT_LIMIT, artifact, committed_file, source
 
 
@@ -31,10 +31,9 @@ def check(package, commit):
     tree = source(commit, record["version"])["tree"]
     require(record["tree"] == tree and record["target"] == TARGET, "wrong build")
 
-    for name in ("Cargo.toml", "Cargo.lock", "proxy/Cargo.toml", "proxy/Cargo.lock",
-                 "rust-toolchain.toml", "LICENSE"):
+    for destination, name in FIXED_FILES.items():
         expected = committed_file(tree, name)
-        observed = artifact(package / "source" / name)
+        observed = artifact(package / destination)
         require(observed["sha256"] == digest(expected), "source input mismatch")
 
     binaries = {}
