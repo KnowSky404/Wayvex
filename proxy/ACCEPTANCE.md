@@ -13,7 +13,15 @@ locked proxy cache, Python 3.11+ with cryptography and TLS 1.3, curl
 with HTTPS proxy and SOCKS support, GNU nm, sha256sum and a Linux environment
 supporting procfs, pidfds and strace of owned children. The checked
 environment uses strace 6.13 with `--kill-on-exit`. Run from the root.
-Fail the check if any prerequisite is unavailable.
+Before building, run this check from the same trusted environment.
+It reports missing Python modules and tool features together, without
+starting Wayvex or opening sockets. Stop on any error. A pass still
+requires the tests below to verify both loopback families, SOCKS,
+kernel pidfds and permission to trace owned children.
+
+```sh
+python3 -B proxy/check_prerequisites.py
+```
 
 1. Run the [offline root checks](../README.md#build-and-verify) in a
    subshell. After selecting the pinned toolchain, set
