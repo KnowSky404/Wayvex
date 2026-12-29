@@ -181,3 +181,43 @@ fn long_group_line_keeps_repeated_members_in_trace_order() {
         .chain(["stop"]);
     assert!(decision.trace().map(|(_, id, _)| id).eq(expected));
 }
+
+#[test]
+fn nested_trace_repeats_failed_groups_and_stops_at_each_winner() {
+    let input = "wayvex 1 1 0\ncandidate off route\ncandidate stop reject\ncandidate later direct\n\
+                 \tgroup root \x0c failed\tfailed\rinner later \t\r\n\
+                 group failed\x0coff\n\
+                 group inner\t off\x0c  stop\t later\x0c\ndefault root";
+    let document = Document::parse(input).unwrap();
+    let view = document.snapshot().unwrap();
+    let decision = view.explain(&Target::parse("host", "miss.example").unwrap());
+    assert_eq!(
+        (decision.candidate(), decision.action()),
+        ("stop", Action::Reject)
+    );
+    let trace: Vec<_> = decision.trace().map(|(depth, id, _)| (depth, id)).collect();
+    assert_eq!(
+        trace,
+        [
+            (0, "root"),
+            (1, "failed"),
+            (2, "off"),
+            (1, "failed"),
+            (2, "off"),
+            (1, "inner"),
+            (2, "off"),
+            (2, "stop"),
+        ]
+    );
+}
+
+#[test]
+fn unicode_space_stays_in_the_first_unknown_nested_member() {
+    let input = "wayvex 1 1 0\ncandidate ok direct\ngroup a nested sibling\n\
+                 group nested ok\x0cok\u{a0}ok\tlater\ndefault a";
+    let legacy = Document::parse_with_errors(input, ErrorMode::Legacy).unwrap();
+    assert_eq!(
+        legacy.snapshot().err().unwrap(),
+        "unknown member ok\u{a0}ok"
+    );
+}

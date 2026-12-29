@@ -1,6 +1,7 @@
 use crate::config::{Candidate, Graph, Health, Rule, Target};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, btree_map::Entry};
+use std::sync::Arc;
 
 /// Descriptive outcome of an offline decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,7 +16,7 @@ pub enum Action {
 struct Choice<'a> {
     // Empty for a leaf. Groups borrow the prefix through the winner, or
     // all members when unavailable, so tracing never repeats selection.
-    examined: &'a [Box<str>],
+    examined: &'a [Arc<str>],
     candidate: &'a str,
     action: Action,
     reason: &'static str,
@@ -91,7 +92,7 @@ impl<'a> Policy<'a> {
         let mut order = Vec::with_capacity(graph.groups.len());
         let mut states = BTreeMap::new();
         let mut roots = graph.groups.keys();
-        let mut stack: Vec<(&str, std::slice::Iter<'_, Box<str>>)> = Vec::new();
+        let mut stack: Vec<(&str, std::slice::Iter<'_, Arc<str>>)> = Vec::new();
         loop {
             let id = if let Some((id, members)) = stack.last_mut() {
                 let Some(member) = members.next() else {
@@ -204,7 +205,7 @@ impl<'a> Snapshot<'a> {
             let (action, reason) = match candidate {
                 Candidate::Direct => (Action::Direct, "explicit-direct"),
                 Candidate::Reject => (Action::Reject, "explicit-reject"),
-                Candidate::Route => match health.samples.get(id.as_str()) {
+                Candidate::Route => match health.samples.get(id.as_ref()) {
                     None => (Action::Unavailable, "missing"),
                     Some(s) if now - s.at > graph.max_age => (Action::Unavailable, "stale"),
                     Some(s) if !s.up => (Action::Unavailable, "down"),
@@ -212,7 +213,7 @@ impl<'a> Snapshot<'a> {
                 },
             };
             choices.insert(
-                id.as_str(),
+                id.as_ref(),
                 Choice {
                     examined: &[],
                     candidate: id,
@@ -280,7 +281,7 @@ impl<'a> Decision<'a> {
     /// active group. A caller can stop without expanding a shared subgraph.
     pub fn trace(&self) -> impl Iterator<Item = (usize, &'a str, Visit)> {
         let mut root = Some(self.group);
-        let mut stack: Vec<std::slice::Iter<'a, Box<str>>> = Vec::new();
+        let mut stack: Vec<std::slice::Iter<'a, Arc<str>>> = Vec::new();
         std::iter::from_fn(move || {
             let id = loop {
                 let Some(members) = stack.last_mut() else {
@@ -314,6 +315,20 @@ mod differential;
 mod tests {
     use super::*;
     use crate::config::{self, Sample};
+
+    #[test]
+    fn groups_share_names_without_collapsing_visits() {
+        let input =
+            "wayvex 1 0 0\ngroup early a a\ncandidate a direct\ngroup g a a\ngroup h a\ndefault g";
+        let graph = config::parse(input).unwrap().graph;
+        let (name, _) = graph.candidates.get_key_value("a").unwrap();
+        let early = &graph.groups["early"];
+        assert_eq!(early.len(), 2);
+        assert!(Arc::ptr_eq(&early[0], &early[1]));
+        assert_eq!(graph.groups["g"].len(), 2);
+        assert!(Arc::ptr_eq(&graph.groups["g"][0], name));
+        assert!(Arc::ptr_eq(&graph.groups["h"][0], name));
+    }
 
     #[test]
     fn rejects_invalid_configurations() {
