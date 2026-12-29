@@ -69,6 +69,13 @@ route and a process for independently communicating key changes. Keep
 sensitive reports, credentials and private configurations out of public
 issues. Hold publication until the response path has been verified.
 
+Before listing a channel in the [security policy](../SECURITY.md), send a
+harmless test message through it. Confirm that only intended recipients can
+read it and that both the primary responder and backup can acknowledge it
+privately. Record the date, channel and acknowledgements privately. Repeat
+after any routing or staffing change. If delivery or confidentiality cannot
+be confirmed, withdraw the listing and keep the stable release on hold.
+
 For each stable release, publish the supported platform matrix, supported
 version lines, maintenance end dates and update path alongside the signed
 artifact. Until those commitments are accepted, no stable support period
