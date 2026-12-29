@@ -122,14 +122,21 @@ def version(binary):
     return releases[result.stdout]
 
 
+class TrialParser(argparse.ArgumentParser):
+    def error(self, message=None):
+        # argparse's default diagnostic can include private paths.
+        self.exit(2, self.format_usage())
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = TrialParser(description=__doc__, allow_abbrev=False, prog="test_first_use.py",
+                         usage="%(prog)s --smoke CANDIDATE | %(prog)s CANDIDATE PREVIOUS")
     parser.add_argument("--smoke", action="store_true", help="try one build without testing rollback")
     parser.add_argument("candidate", type=Path)
     parser.add_argument("previous", type=Path, nargs="?")
     args = parser.parse_args()
     if args.smoke != (args.previous is None):
-        parser.error("use --smoke CANDIDATE or CANDIDATE PREVIOUS")
+        parser.error()
     label = "Smoke" if args.smoke else "A67"
     try:
         candidate = args.candidate.resolve(strict=True)

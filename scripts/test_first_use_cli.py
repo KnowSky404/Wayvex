@@ -48,6 +48,13 @@ class FirstUseCLI(unittest.TestCase):
         self.invoke(__file__, status=2)
         self.invoke("--smoke", __file__, cli.__file__, status=2)
 
+    def test_bad_usage_does_not_echo_paths(self):
+        for args in (("a", "b", "/private/binary"), ("--smoke=/private/binary",)):
+            out, err = self.invoke(*args, status=2)
+            self.assertEqual(out, "")
+            self.assertIn("--smoke", err)
+            self.assertNotIn("private", err)
+
     def test_invalid_versions_are_redacted(self):
         for reply in (version(b"0.2.0-alpha.5\n"), version(b"0.2.0-alpha.4"),
                       version(b"private-output", 1, b"private-error"),
