@@ -208,15 +208,19 @@ impl<'a> Snapshot<'a> {
         }
         for &id in &policy.order {
             let members = &graph.groups[id];
+            let winner = members
+                .iter()
+                .map(|m| &choices[m.as_ref()])
+                .enumerate()
+                .find(|(_, choice)| choice.available());
             // If none qualify, explain the first failed leaf in declaration order.
-            let winner = members.iter().position(|m| choices[m.as_ref()].available());
-            let (index, examined) = match winner {
-                Some(i) => (i, &members[..=i]),
-                None => (0, members.as_ref()),
+            let (selected, examined) = match winner {
+                Some((i, choice)) => (choice, &members[..=i]),
+                None => (&choices[members[0].as_ref()], members.as_ref()),
             };
             let choice = Choice {
                 examined,
-                ..choices[members[index].as_ref()]
+                ..*selected
             };
             choices.insert(id, choice);
         }
