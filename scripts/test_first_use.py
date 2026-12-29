@@ -114,11 +114,15 @@ def trial(candidate, previous, root, *, legacy=False):
         serve(previous, config, address, origin, blocked)
 
 
-def version(binary):
+def proxy_version(binary, role):
     releases = {f"0.2.0-alpha.{n}\n".encode(): n for n in (2, 3, 4)}
     result = subprocess.run([binary, "--version"], capture_output=True, timeout=TIMEOUT)
     require(result.returncode == 0 and not result.stderr, "version check")
     require(result.stdout in releases, "unexpected binary version")
+    # Both executables report the same version. Without FILE, serve only prints usage.
+    usage = subprocess.run([binary, "serve"], capture_output=True, timeout=TIMEOUT)
+    require((usage.returncode, usage.stdout, usage.stderr) == (2, b"", b"Usage: wayvex serve FILE\n"),
+            f"{role} must be the proxy executable")
     return releases[result.stdout]
 
 
@@ -143,9 +147,9 @@ def main():
         previous = args.previous.resolve(strict=True) if args.previous else None
         if previous is not None:
             require(not candidate.samefile(previous), "distinct builds required")
-        current = version(candidate)
+        current = proxy_version(candidate, "candidate")
         if previous is not None:
-            require(current > version(previous), "unexpected binary version")
+            require(current > proxy_version(previous, "previous"), "unexpected binary version")
         with tempfile.TemporaryDirectory() as directory:
             trial(candidate, previous, Path(directory), legacy=current == 2)
     except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:

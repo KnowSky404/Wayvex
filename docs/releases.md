@@ -54,7 +54,10 @@ credentials. Follow the [package procedure](../proxy/PACKAGING.md) and
 verify each unsigned archive against a separately recorded digest before
 extracting into a private directory. Check the internal SHA256SUMS. Run
 these opt-in commands from the repository root with the proxy executable
-at the archive root. The offline executable cannot serve requests.
+at the archive root. Both trials check each supported build with `serve`
+without a file before opening any test sockets. If the script reports that
+`candidate` or `previous` must be the proxy executable, check that path.
+The package's `offline/wayvex` reports the same version but cannot serve requests.
 
 ### Try one build
 
@@ -68,9 +71,7 @@ policy, confirms that `explain` identifies the blocking rule and runs
 exercise the proxy. Expect HTTP 200 with `pong` and HTTP 403 with no
 connection to the denied peer. `Smoke passed` also confirms clean shutdown.
 On failure, check the reported stage, executable path and availability of
-127.0.0.1 and 127.0.0.2 in the isolated environment. If `check` or
-`startup` fails, confirm you selected `wayvex` at the package root
-instead of `offline/wayvex`. This trial does
+127.0.0.1 and 127.0.0.2 in the isolated environment. This trial does
 not test recovery or count toward Beta.1.
 
 ### Rehearse an upgrade and rollback (A67)
