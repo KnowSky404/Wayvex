@@ -90,24 +90,30 @@ impl Change {
     }
 }
 
-fn check_budget(left: usize, right: usize, cases: &[Scenario<'_>]) -> Result<(), CompareError> {
+const MAX_CASES: usize = 64;
+
+fn check_budget<'a>(
+    left: usize,
+    right: usize,
+    cases: impl ExactSizeIterator<Item = &'a [Observation<'a>]>,
+) -> Result<(), CompareError> {
     use CompareError::Limit;
     let work = left
         .checked_add(right)
         .and_then(|size| size.checked_mul(cases.len()))
         .ok_or(Limit)?;
-    if cases.len() > 64 || work > 16_777_216 {
+    if cases.len() > MAX_CASES || work > 16_777_216 {
         return Err(Limit);
     }
     let mut count = 0usize;
     let mut bytes = 0usize;
-    for case in cases {
-        let len = case.observations.len();
+    for observations in cases {
+        let len = observations.len();
         count = count.checked_add(len).ok_or(Limit)?;
         if len > 4096 || count > 16_384 {
             return Err(Limit);
         }
-        for observation in case.observations {
+        for observation in observations {
             bytes = bytes.checked_add(observation.route.len()).ok_or(Limit)?;
             if bytes > 1_048_576 {
                 return Err(Limit);
@@ -115,6 +121,31 @@ fn check_budget(left: usize, right: usize, cases: &[Scenario<'_>]) -> Result<(),
         }
     }
     Ok(())
+}
+
+fn validate_samples<'a>(
+    case: &Scenario<'a>,
+    index: usize,
+    latency: bool,
+    is_route: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<&'a str, &'a Observation<'a>>, CompareError> {
+    use CompareError::*;
+    let mut samples = BTreeMap::new();
+    for sample in case.observations {
+        if samples.insert(sample.route, sample).is_some() {
+            return Err(Duplicate(index));
+        }
+        if !is_route(sample.route) {
+            return Err(BadRoute(index));
+        }
+        if sample.at > case.now {
+            return Err(Future(index));
+        }
+        if !latency && sample.latency_ms.is_some() {
+            return Err(UnsupportedLatency(index));
+        }
+    }
+    Ok(samples)
 }
 
 /// Return only changes, in case order. An error discards the entire result.
@@ -127,12 +158,16 @@ pub fn compare(
     right: &Generation,
     cases: &[Scenario<'_>],
 ) -> Result<Vec<Change>, CompareError> {
-    use CompareError::*;
+    use CompareError::Foreign;
     if !Arc::ptr_eq(&left.0.lineage, &right.0.lineage) {
         return Err(Foreign);
     }
     let (left, right) = (left.imported(), right.imported());
-    check_budget(left.source_len(), right.source_len(), cases)?;
+    check_budget(
+        left.source_len(),
+        right.source_len(),
+        cases.iter().map(|c| c.observations),
+    )?;
     if cases.is_empty() {
         return Ok(Vec::new());
     }
@@ -142,21 +177,9 @@ pub fn compare(
     let after = right.prepare()?;
     let mut changes = Vec::new();
     for (index, case) in cases.iter().enumerate() {
-        let mut samples = BTreeMap::new();
-        for sample in case.observations {
-            if samples.insert(sample.route, sample).is_some() {
-                return Err(Duplicate(index));
-            }
-            if !before.is_route(sample.route) || !after.is_route(sample.route) {
-                return Err(BadRoute(index));
-            }
-            if sample.at > case.now {
-                return Err(Future(index));
-            }
-            if !latency && sample.latency_ms.is_some() {
-                return Err(UnsupportedLatency(index));
-            }
-        }
+        let samples = validate_samples(case, index, latency, |id| {
+            before.is_route(id) && after.is_route(id)
+        })?;
         let a = before.explain(case, &samples, index);
         let b = after.explain(case, &samples, index);
         let (a, b) = (a?, b?);
@@ -169,6 +192,90 @@ pub fn compare(
         }
     }
     Ok(changes)
+}
+
+/// Complete synthetic route observations at one instant in unsigned seconds.
+/// An omitted route has no sample, even if it was healthy in the previous frame.
+pub struct Frame<'a> {
+    pub now: u64,
+    pub observations: &'a [Observation<'a>],
+}
+
+/// One owned result, in input order. A decision describes policy only.
+pub struct Step {
+    /// Zero-based frame index.
+    pub index: usize,
+    pub now: u64,
+    /// None means the default was unusable, invalidating this entire view.
+    /// An unavailable matched group instead has a summary with Action::Unavailable.
+    pub decision: Option<Summary>,
+}
+
+/// Invalid input discards the entire replay.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayError {
+    /// Index of the first frame earlier than its predecessor.
+    BackwardTime(usize),
+    /// Same limits and observation validation as generation comparison.
+    Invalid(CompareError),
+}
+
+/// Evaluate one target on one immutable generation across up to 64 frames.
+/// Equal timestamps are allowed. Each frame replaces all observations.
+/// No probes, retries, or changes to the generation occur.
+///
+/// ```
+/// use wayvex::{Target, generation::{Frame, Generations, Observation, replay}, import::Imported};
+/// let policy = b"wayvex 1 10 5\ncandidate a route 10 up\ncandidate b route 10 up\ngroup pool a b\ndefault pool";
+/// let generation = Generations::new(Imported::parse(policy).unwrap()).active();
+/// let target = Target::parse("host", "demo.test").unwrap();
+/// let samples = [
+///     Observation { route: "a", at: 10, up: true, latency_ms: None },
+///     Observation { route: "b", at: 12, up: true, latency_ms: None },
+/// ];
+/// let frames = [15, 16, 18].map(|now| Frame { now, observations: &samples });
+/// let steps = replay(&generation, &target, &frames).unwrap();
+/// assert_eq!(steps[0].decision.as_ref().unwrap().candidate(), Some("a"));
+/// assert_eq!(steps[1].decision.as_ref().unwrap().candidate(), Some("b"));
+/// assert!(steps[2].decision.is_none());
+/// ```
+pub fn replay(
+    generation: &Generation,
+    target: &Target,
+    frames: &[Frame<'_>],
+) -> Result<Vec<Step>, ReplayError> {
+    use ReplayError::Invalid;
+    if frames.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = generation.imported();
+    check_budget(input.source_len(), 0, frames.iter().map(|f| f.observations)).map_err(Invalid)?;
+    let plan = input.prepare().map_err(Invalid)?;
+    let latency = input.version() == Version::V2;
+    let mut steps = Vec::with_capacity(frames.len());
+    for (index, frame) in frames.iter().enumerate() {
+        let case = Scenario {
+            target,
+            now: frame.now,
+            observations: frame.observations,
+        };
+        if index > 0 && case.now < frames[index - 1].now {
+            return Err(ReplayError::BackwardTime(index));
+        }
+        let samples =
+            validate_samples(&case, index, latency, |id| plan.is_route(id)).map_err(Invalid)?;
+        let decision = match plan.explain(&case, &samples, index) {
+            Ok(summary) => Some(summary),
+            Err(CompareError::UnusableDefault(_)) => None,
+            Err(error) => return Err(Invalid(error)),
+        };
+        steps.push(Step {
+            index,
+            now: case.now,
+            decision,
+        });
+    }
+    Ok(steps)
 }
 
 #[cfg(test)]
@@ -185,7 +292,10 @@ mod tests {
         };
         let cases = [case(), case()];
         for (left, right) in [(usize::MAX, 1), (usize::MAX / 2, 1)] {
-            assert_eq!(check_budget(left, right, &cases), Err(CompareError::Limit));
+            assert_eq!(
+                check_budget(left, right, cases.iter().map(|c| c.observations)),
+                Err(CompareError::Limit)
+            );
         }
     }
 }

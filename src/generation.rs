@@ -17,7 +17,9 @@
 mod compare;
 
 use crate::import::{ImportError, Imported};
-pub use compare::{Change, CompareError, Observation, Scenario, Summary, compare};
+pub use compare::{
+    Change, CompareError, Frame, Observation, ReplayError, Scenario, Step, Summary, compare, replay,
+};
 use std::sync::Arc;
 
 struct Entry {
