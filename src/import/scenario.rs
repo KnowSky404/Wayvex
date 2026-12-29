@@ -79,13 +79,13 @@ impl Prepared<'_> {
     }
 
     pub(crate) fn explain(
-        &self,
+        &mut self,
         case: &Scenario<'_>,
         samples: &CaseSamples<'_>,
         index: usize,
     ) -> Result<Summary, CompareError> {
         use CompareError::{InvalidPlan, UnusableDefault};
-        match &self.0 {
+        match &mut self.0 {
             Engine::V1 { policy, .. } => {
                 // A fresh runtime gives every case its own independent timeline.
                 let snapshot = policy
@@ -130,7 +130,7 @@ fn only_v1_materializes_health_and_borrows_it_again_in_the_same_case() {
 
     let v1 =
         Imported::parse(b"wayvex 1 1 0\ncandidate r route 1 up\ngroup g r\ndefault g").unwrap();
-    let plan = v1.prepare().unwrap();
+    let mut plan = v1.prepare().unwrap();
     plan.explain(&case, &samples, 0).unwrap();
     let first = samples.v1.get().unwrap();
     assert_eq!(first.revision, 1);

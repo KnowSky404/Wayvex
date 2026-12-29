@@ -79,6 +79,30 @@ fn unusable_default_suppresses_even_a_healthy_match_then_recovers() {
 }
 
 #[test]
+fn v2_latency_default_outage_clears_the_previous_winner() {
+    let source = "wayvex 2 100 10
+candidate a route 100 up
+candidate b route
+candidate local route 100 up 1
+group pool first a b
+group safe latency local
+rule hit host test.example pool
+default safe";
+    let initial = [sample("a", true, None), sample("local", true, Some(1))];
+    let recovered = [sample("b", true, None), sample("local", true, Some(0))];
+    let frames = [
+        frame(100, &initial),
+        frame(101, &initial[..1]),
+        frame(102, &recovered),
+    ];
+    let steps = replay(&generation(source), &target(), &frames).unwrap();
+    assert_eq!(steps[0].decision.as_ref().unwrap().candidate(), Some("a"));
+    assert!(steps[1].decision.is_none());
+    let current = steps[2].decision.as_ref().unwrap();
+    assert_eq!((current.candidate(), current.action()), (Some("b"), Route));
+}
+
+#[test]
 fn v2_explicit_never_switches_and_latency_recomputes_each_frame() {
     let source = "wayvex 2 100 10\ncandidate a route 100 up 1\ncandidate b route 100 up 2\n\
                   candidate deny reject\ngroup safe first deny\ngroup pool latency b a\n\
