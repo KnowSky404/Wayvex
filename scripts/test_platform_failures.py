@@ -16,24 +16,54 @@ class PlatformGuards(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.current = self.root / "current"
+        self.installed = {}
         for name in ("alpha3", "alpha4"):
+            self.installed[name] = {}
             (self.root / name / "offline").mkdir(parents=True)
             for binary in BINARIES:
                 path = self.root / name / binary
                 path.write_text(f"{name}/{binary}")
                 path.chmod(0o700)
+                self.installed[name][binary] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def activate(self, name):
+        activate(self.root, name, self.installed)
 
     def assert_current(self, name):
         self.assertEqual(self.current.readlink(), Path(name))
         for binary in BINARIES:
             self.assertEqual((self.current / binary).read_text(), f"{name}/{binary}")
 
-    def reject_upgrade(self, name="alpha4"):
+    def reject_switch(self, name="alpha4"):
+        previous = self.current.readlink().name
         before = self.current.lstat()
         with self.assertRaises(ValueError):
-            activate(self.root, name)
+            self.activate(name)
         self.assertEqual(self.current.lstat().st_ino, before.st_ino)
-        self.assert_current("alpha3")
+        self.assert_current(previous)
+
+    def test_rollback_requires_a_complete_install_record(self):
+        self.activate("alpha4")
+        record = self.installed.pop("alpha3")
+        self.reject_switch("alpha3")
+        self.installed["alpha3"] = {"wayvex": record["wayvex"]}
+        self.reject_switch("alpha3")
+
+    def test_rollback_rechecks_both_retained_binaries_despite_rewritten_checksums(self):
+        self.activate("alpha3")
+        self.activate("alpha4")
+        slot = self.root / "alpha3"
+        proxy, offline = (slot / name for name in BINARIES)
+        a, b = proxy.read_bytes(), offline.read_bytes()
+        for left, right in ((a[:-1] + b"!", b), (a, b[:-1] + b"!"), (b, a)):
+            with self.subTest(left=left, right=right):
+                proxy.write_bytes(left)
+                offline.write_bytes(right)
+                (slot / "SHA256SUMS").write_text("".join(
+                    f"{hashlib.sha256((slot / name).read_bytes()).hexdigest()}  {name}\n"
+                    for name in BINARIES
+                ))
+                self.reject_switch("alpha3")
 
     def test_archive_digest_must_match_all_bytes(self):
         archive = self.root / "candidate.tar.gz"
@@ -48,7 +78,7 @@ class PlatformGuards(unittest.TestCase):
             verify(archive, digest)
 
     def test_unverified_archive_never_reaches_extraction(self):
-        activate(self.root, "alpha3")
+        self.activate("alpha3")
         inputs = (self.root / "alpha4").rename(self.root / "inputs")
         archive = inputs / "wayvex-0.2.0-alpha.4-x86_64-unknown-linux-gnu.tar.gz"
         archive.write_bytes(b"unverified")
@@ -62,13 +92,13 @@ class PlatformGuards(unittest.TestCase):
 
     def test_install_upgrade_and_rollback_switch_both_binaries(self):
         for name in ("alpha3", "alpha4", "alpha3"):
-            activate(self.root, name)
+            self.activate(name)
             self.assert_current(name)
             self.assertEqual(set(self.root.iterdir()),
                              {self.current, self.root / "alpha3", self.root / "alpha4"})
 
     def test_failed_atomic_replace_keeps_old_link_and_cleans_up(self):
-        activate(self.root, "alpha3")
+        self.activate("alpha3")
         before = set(self.root.iterdir())
 
         def fail(source, destination):
@@ -79,57 +109,57 @@ class PlatformGuards(unittest.TestCase):
 
         with patch("os.replace", side_effect=fail) as replace:
             with self.assertRaises(OSError):
-                activate(self.root, "alpha4")
+                self.activate("alpha4")
             replace.assert_called_once()
         self.assert_current("alpha3")
         self.assertEqual(set(self.root.iterdir()), before)
 
     def test_only_exact_generation_names_are_allowed(self):
-        activate(self.root, "alpha3")
+        self.activate("alpha3")
         for name in ("alpha5", "alpha4/.", "alpha3/../alpha4", str(self.root / "alpha4")):
             with self.subTest(name=name):
-                self.reject_upgrade(name)
+                self.reject_switch(name)
 
     def test_both_binaries_must_be_executable_regular_files(self):
-        activate(self.root, "alpha3")
+        self.activate("alpha3")
         for binary in BINARIES:
             with self.subTest(binary=binary):
                 path = self.root / "alpha4" / binary
                 saved = path.rename(path.with_name("saved"))
-                self.reject_upgrade()
+                self.reject_switch()
                 path.mkdir()
-                self.reject_upgrade()
+                self.reject_switch()
                 path.rmdir()
                 path.symlink_to(saved.name)
-                self.reject_upgrade()
+                self.reject_switch()
                 path.unlink()
                 saved.rename(path)
                 path.chmod(0o600)
-                self.reject_upgrade()
+                self.reject_switch()
                 path.chmod(0o700)
 
     def test_linked_generation_or_offline_directory_is_rejected(self):
-        activate(self.root, "alpha3")
+        self.activate("alpha3")
         for folder in ("alpha4", "alpha4/offline"):
             with self.subTest(folder=folder):
                 path = self.root / folder
                 saved = path.rename(path.with_name("saved"))
                 path.symlink_to(saved.name)
-                self.reject_upgrade()
+                self.reject_switch()
                 path.unlink()
                 saved.rename(path)
 
     def test_current_never_replaces_a_file_or_directory(self):
         self.current.write_bytes(b"keep")
         with self.assertRaises(ValueError):
-            activate(self.root, "alpha4")
+            self.activate("alpha4")
         self.assertEqual(self.current.read_bytes(), b"keep")
         self.current.unlink()
         self.current.mkdir()
         marker = self.current / "keep"
         marker.write_bytes(b"keep")
         with self.assertRaises(ValueError):
-            activate(self.root, "alpha4")
+            self.activate("alpha4")
         self.assertEqual(marker.read_bytes(), b"keep")
 
 
