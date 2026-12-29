@@ -5,11 +5,13 @@ import os
 from pathlib import Path
 import re
 import stat
+import tarfile
 import tomllib
+import zlib
 
 from check_release import precedence
-from package_alpha import (BINARIES, FIXED_FILES, TARGET, PackageParser, digest, document,
-                           native_record, registry_checksums, require)
+from package_alpha import (BINARIES, FIXED_FILES, INDEX, TARGET, PackageParser, digest, document,
+                           native_record, notices, registry_checksums, require)
 from report_build import INPUT_ERRORS, MACHINES, REPORT_LIMIT, artifact, committed_file, source
 
 
@@ -45,14 +47,13 @@ def build_sources(checkout, output, record):
     return names
 
 
-def check_inventory(package, files):
-    # All expected files have already passed the regular-file and path checks.
-    paths = {Path(name) for name in files if name.startswith("source/")}
+def check_inventory(package, paths):
+    # Visit only parents of verified files. Never descend into unexpected entries.
     directories = {parent for path in paths for parent in path.parents if parent != Path(".")}
     allowed = paths | directories
     for directory in directories:
         for entry in (package / directory).iterdir():
-            require(entry.relative_to(package) in allowed, "unexpected source entry")
+            require(entry.relative_to(package) in allowed, "unexpected package entry")
 
 
 def read_record(path, limit):
@@ -67,6 +68,26 @@ def read_record(path, limit):
     return record
 
 
+def check_notices(package, registry, output):
+    cache = output.resolve(strict=True) / "cache/registry/cache" / INDEX
+    paths = set()
+    for key, entry in registry.items():
+        if entry["built"] is False:
+            require(entry["notices"] == [], "inactive crate notices")
+            continue
+        require(entry["built"] is True, "invalid build flag")
+        crate = cache / (key + ".crate")
+        require(artifact(crate)["sha256"] == entry["sha256"], "crate mismatch")
+        originals = dict(notices(cache, key))
+        require(originals and sorted(originals) == entry["notices"], "notice list mismatch")
+        for name, data in originals.items():
+            require(artifact(package / name)["sha256"] == digest(data), "notice mismatch")
+            paths.add(Path(name))
+    require(paths, "missing crate notices")
+    # Rust toolchain notices are reviewed separately.
+    check_inventory(package, paths | {Path("notices/rust")})
+
+
 def check_registry(package, lock, version):
     packages = tomllib.loads(lock.decode("utf-8"))["package"]
     expected = registry_checksums(packages, version)
@@ -74,6 +95,7 @@ def check_registry(package, lock, version):
     require(registry.keys() == expected.keys(), "registry inventory mismatch")
     for key, checksum in expected.items():
         require(registry[key]["sha256"] == checksum, "registry checksum mismatch")
+    return registry
 
 
 def check(package, commit, build=None):
@@ -100,10 +122,12 @@ def check(package, commit, build=None):
         observed = artifact(package / destination)
         require(observed["sha256"] == digest(expected), "source input mismatch")
         if name == "proxy/Cargo.lock":
-            check_registry(package, expected, record["version"])
+            registry = check_registry(package, expected, record["version"])
+            if build:
+                check_notices(package, registry, build[1])
 
     if build:
-        check_inventory(package, files)
+        check_inventory(package, {Path(name) for name in files if name.startswith("source/")})
 
 
 def main():
@@ -114,7 +138,7 @@ def main():
     args = parser.parse_package()
     try:
         check(args.package, args.commit, args.build)
-    except INPUT_ERRORS:
+    except INPUT_ERRORS + (tarfile.TarError, EOFError, zlib.error):
         parser.exit(1, "Alpha build record mismatch\n")
     print("Alpha build record matches")
 
