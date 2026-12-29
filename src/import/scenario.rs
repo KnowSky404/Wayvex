@@ -1,6 +1,6 @@
 //! Private bridge from immutable imports to their native offline evaluators.
 
-use super::{Evaluation, EvaluationBuffers, Imported, Validated, View, plan::ScenarioPlan, syntax};
+use super::{Evaluation, EvaluationBuffers, Imported, Validated, View, plan::ScenarioPlan};
 use crate::Snapshot;
 use crate::config::{Candidate, Graph, Health, Sample};
 use crate::generation::{CompareError, Observation, Scenario, Summary};
@@ -49,21 +49,19 @@ pub(crate) struct Prepared<'a>(Engine<'a>);
 
 impl Imported {
     pub(crate) fn source_len(&self) -> usize {
-        self.source.len()
+        self.source_bytes().len()
     }
 
     pub(crate) fn prepare(&self) -> Result<Prepared<'_>, CompareError> {
         use CompareError::InvalidPlan;
         let engine = match &self.data {
-            Validated::V1(document) => {
+            Validated::V1(document, _) => {
                 let graph = &document.config.graph;
                 let policy = Policy::compile(graph).map_err(|_| InvalidPlan)?;
                 Engine::V1 { graph, policy }
             }
             Validated::V2(plan) => {
-                let source = std::str::from_utf8(&self.source).map_err(|_| InvalidPlan)?;
-                let body = syntax::parse(source).map_err(|_| InvalidPlan)?;
-                Engine::V2(ScenarioPlan::prepare(plan, body).map_err(|_| InvalidPlan)?)
+                Engine::V2(ScenarioPlan::prepare(plan).map_err(|_| InvalidPlan)?)
             }
         };
         Ok(Prepared(engine))

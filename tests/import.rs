@@ -611,6 +611,42 @@ fn full_rule_budget_accepts_disjoint_and_equivalent_rules_without_truncation() {
 }
 
 // B05.5
+#[test]
+fn retained_view_distinguishes_prefix_ids_near_the_end_of_input() {
+    let padding = format!("{}\r\n", " ".repeat(16_382)).repeat(63);
+    let mut bytes = format!(
+        "wayvex 2 0 0\r\n{padding}\
+         rule\tKey_10\thost test.example Key_1\r\n\
+         group\tKey_1 explicit Key_100 Key Key_100\r\n\
+         candidate Key direct\r\ncandidate\tKey_100\treject\r\n\
+         group Key_11 first Key\r\ndefault\tKey_11"
+    )
+    .into_bytes();
+    let mut store = Store::new(Imported::parse(&bytes).unwrap());
+    bytes.fill(0);
+    let previous = store.active();
+    let old = previous.view().unwrap();
+    store.replace(BASE.as_bytes()).unwrap();
+    check(
+        &old,
+        "host",
+        "test.example",
+        (
+            Some("Key_10"),
+            "Key_1",
+            Some("Key_100"),
+            Reject,
+            "explicit-reject",
+        ),
+    );
+    check(
+        &old,
+        "host",
+        "other.example",
+        (None, "Key_11", Some("Key"), Direct, "explicit-direct"),
+    );
+}
+
 fn check_fixture(view: &View<'_>) {
     check(
         view,

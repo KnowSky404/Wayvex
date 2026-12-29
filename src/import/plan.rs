@@ -1,6 +1,6 @@
 //! Compile validated choices once, visiting each membership edge iteratively.
 
-use super::syntax::{Body, Candidate, Item, Mode, Predicate, Row};
+use super::syntax::{self, Body, Candidate, Item, Mode, Predicate, Row};
 use super::{Diagnostic, ErrorKind, ImportError, Outcome, Severity};
 use crate::{Action, Target, lint, strategy};
 use ErrorKind::InvalidGraph;
@@ -295,14 +295,16 @@ fn evaluate<'a>(
 }
 
 pub(super) struct Plan {
-    names: Vec<String>,
+    pub(super) source: Box<str>,
+    names: Vec<std::range::Range<usize>>,
     choices: Vec<Option<Choice>>,
     rules: Vec<Rule>,
     default: usize,
 }
 
 impl Plan {
-    pub(super) fn compile(body: Body<'_>) -> Result<(Self, Vec<Diagnostic>), ImportError> {
+    pub(super) fn compile(input: &str) -> Result<(Self, Vec<Diagnostic>), ImportError> {
+        let body = syntax::parse(input).map_err(ImportError::new)?;
         let declarations: Vec<_> = body.rows.iter().map(Row::declaration).collect();
         // Reference errors suppress warnings. Keep reachability findings private
         // until semantic checks succeed and shadowing proofs are available.
@@ -331,7 +333,12 @@ impl Plan {
                     group
                 }
             };
-            names.push(name.to_owned());
+            // Each ID borrows a token from the exact source retained by the plan.
+            names.push(
+                input
+                    .substr_range(name)
+                    .ok_or_else(|| ImportError::new(InvalidGraph))?,
+            );
         }
         let [group] = defaults.as_slice() else {
             return Err(ImportError::new(InvalidGraph));
@@ -341,12 +348,14 @@ impl Plan {
         let mut buffers = EvaluationBuffers::default();
         evaluate(&body, &topology, body.now, None, &mut buffers).map_err(ImportError::new)?;
         let choices = buffers.choices;
+        drop((topology, buffers.inputs));
         if !choices[default].as_ref().is_some_and(Choice::available) {
             return Err(ImportError::new(InvalidGraph));
         }
 
         let coverage = proofs(&body.rows, Predicate::covers);
         lint::warn_shadowed(&declarations, &coverage, &mut findings);
+        drop((declarations, coverage));
         let warnings = findings.into_iter().map(Diagnostic).collect();
 
         // Move the predicates used in the proof directly into the evaluator.
@@ -363,8 +372,11 @@ impl Plan {
                 });
             }
         }
+        // Release the index before copying up to 1 MiB of retained input.
+        drop(ids);
         Ok((
             Self {
+                source: input.into(),
                 names,
                 choices,
                 rules,
@@ -372,6 +384,10 @@ impl Plan {
             },
             warnings,
         ))
+    }
+
+    fn name(&self, row: usize) -> &str {
+        &self.source[self.names[row]]
     }
 
     pub(super) fn explain(&self, target: &Target) -> Outcome<'_> {
@@ -383,9 +399,9 @@ impl Plan {
         let group = matched.map_or(self.default, |r| r.group);
         let choice = choices[group].as_ref().expect("validated group");
         Outcome {
-            rule: matched.map(|r| self.names[r.row].as_str()),
-            group: &self.names[group],
-            candidate: choice.candidate.map(|i| self.names[i].as_str()),
+            rule: matched.map(|r| self.name(r.row)),
+            group: self.name(group),
+            candidate: choice.candidate.map(|i| self.name(i)),
             action: choice.action,
             reason: choice.reason,
         }
@@ -402,7 +418,8 @@ pub(super) struct ScenarioPlan<'a> {
 }
 
 impl<'a> ScenarioPlan<'a> {
-    pub(super) fn prepare(plan: &'a Plan, body: Body<'a>) -> Result<Self, ErrorKind> {
+    pub(super) fn prepare(plan: &'a Plan) -> Result<Self, ErrorKind> {
+        let body = syntax::parse(&plan.source)?;
         let ids = body
             .rows
             .iter()
@@ -489,14 +506,14 @@ mod tests {
                 assert_eq!(comparisons, 130_816);
                 assert!(pairs.is_empty());
             }
-            let (_, warnings) = Plan::compile(body).unwrap();
+            let (_, warnings) = Plan::compile(&input).unwrap();
             assert_eq!(warnings.len(), pairs.len());
         }
     }
 
     #[test]
     fn choices_retain_local_evidence_even_for_unavailable_children() {
-        let body = parse(
+        let (plan, _) = Plan::compile(
             "wayvex 2 5 1
 candidate a route 1 down 0
 candidate b route 4 up
@@ -511,7 +528,6 @@ rule failed host test.example z
 default safe",
         )
         .unwrap();
-        let (plan, _) = Plan::compile(body).unwrap();
         let choice = |i: usize| plan.choices[i].as_ref().unwrap();
         assert_eq!(choice(0).reason, "stale");
         assert_eq!(choice(0).latency, Some(0));
