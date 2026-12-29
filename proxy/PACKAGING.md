@@ -102,7 +102,10 @@ commit. It also compares both packaged manifests and locks, the toolchain
 pin, both copies of the license and the three top-level guides with the
 committed files. In particular, the package README comes from
 `proxy/ALPHA.md` and PROXY.md comes from `proxy/README.md`.
-It checks the target label, executable permissions, x86-64 ELF
+Both modes require the canonical REGISTRY.json (up to 64 KiB) and
+compare every crate name, version and SHA-256 with the reviewed
+proxy/Cargo.lock, including crates outside the active build graph.
+The checker also verifies the target label, executable permissions, x86-64 ELF
 headers and the two distinct file digests against their recorded roles.
 It never executes package binaries. Stop on mismatch (exit 1) or incorrect
 usage (exit 2). A match establishes consistency only. It cannot authenticate
@@ -116,13 +119,14 @@ BUILD.json to match the single provider archive under the second build's
 It reads the two Cargo `wayvex.d` files to check the exact inventory
 under `source/` and compares each Rust file with the reviewed Git tree.
 This assumes the pinned build's single-line dep-info format. Without
-`--build` only the record, fixed files and packaged binaries are checked.
+`--build` only the records, fixed files and packaged binaries are checked.
 
 Confirm dynamic dependencies independently. If omitting `--build`,
-compare the AWS-LC static library hash manually. Compare REGISTRY.json to the
-lock and actual Cargo build graph. Verify all referenced notices against
-the archives, including AWS-LC and fiat-crypto, Rust library notices and
-the MPL source offer. Record hashes and sizes outside the package.
+compare the AWS-LC static library hash manually. Check built flags
+against the actual Cargo build graph and review license declarations
+separately. Verify all referenced notices against the archives, including
+AWS-LC and fiat-crypto, Rust library notices and the MPL source offer.
+Record hashes and sizes outside the package.
 
 Before executing either binary, check the highest required GLIBC symbol
 version in each against the oldest glibc in the proposed test matrix.
