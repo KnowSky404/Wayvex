@@ -11,29 +11,36 @@ import tempfile
 
 from test_first_use import LOCAL, REPORT, TIMEOUT, authority, require, serve
 
+BINARIES = ("wayvex", "offline/wayvex")
 DIGESTS = {
     "alpha3": "614464a57a4d2881df84ed60f464b82158e268391644299f54227664c9b4fb80",
     "alpha4": "d67babe3e90a8473ae210563c9f51c930c4550e38a63ac1aca344920db322499",
 }
 
 
-def verify(archive: Path, digest: str) -> None:
-    with archive.open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
-    if actual != digest:
-        raise ValueError("archive digest mismatch")
+def sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def activate(root: Path, name: str) -> None:
+def verify(path: Path, digest: str) -> None:
+    if sha256(path) != digest:
+        raise ValueError("digest mismatch")
+
+
+def activate(root: Path, name: str, installed: dict[str, dict[str, str]]) -> None:
     # This fixture has one writer and owns the entire temporary directory.
-    if name not in DIGESTS:
+    if name not in DIGESTS or name not in installed:
         raise ValueError("unknown slot")
     slot = root / name
-    for parent in (slot, slot / "offline"):
-        binary = parent / "wayvex"
-        if (parent.is_symlink() or binary.is_symlink() or not binary.is_file()
+    if slot.is_symlink() or (slot / "offline").is_symlink():
+        raise ValueError("linked slot")
+    for role in BINARIES:
+        binary = slot / role
+        if (role not in installed[name] or binary.is_symlink() or not binary.is_file()
                 or not os.access(binary, os.X_OK)):
             raise ValueError("incomplete slot")
+        verify(binary, installed[name][role])
     current = root / "current"
     if current.exists() and not current.is_symlink():
         raise ValueError("unexpected installation")
@@ -60,9 +67,12 @@ def install(root, inputs, name):
         extracted = private / prefix
         subprocess.run(["sha256sum", "--check", "--quiet", "SHA256SUMS"],
                        cwd=extracted, check=True, timeout=30)
-        for binary in ("wayvex", "offline/wayvex"):
+        # Keep the verified pair independent of the retained slot's manifest.
+        hashes = {role: sha256(extracted / role) for role in BINARIES}
+        for binary in BINARIES:
             check(extracted / binary, ["--version"], (version + "\n").encode())
         extracted.rename(root / name)
+        return hashes
 
 
 def check(binary, args, expected):
@@ -104,10 +114,11 @@ def exercise(root, name):
 def trial(inputs, order):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        installed = {}
         for name in order:
-            if not (root / name).exists():
-                install(root, inputs, name)
-            activate(root, name)
+            if name not in installed:
+                installed[name] = install(root, inputs, name)
+            activate(root, name, installed)
             exercise(root, name)
             print(name, "passed", flush=True)
 

@@ -40,10 +40,11 @@ python3 -B scripts/test_platform_install.py "$ARCHIVE_DIRECTORY"
 ```
 
 The first command uses only synthetic files. It verifies that incomplete
-slots, damaged archives, unsafe links and failed replacement leave the
-current installation intact. The second is opt-in and runs actual binaries
-on owned loopback. It verifies a private copy before extraction, checks
-the internal SHA256SUMS and checks both executable versions before switching.
+slots, damaged archives, modified rollback binaries, unsafe links and
+failed replacement leave the current installation intact. The second is
+opt-in and runs actual binaries on owned loopback. It verifies a private
+copy before extraction, checks the internal SHA256SUMS and checks both
+executable versions before switching.
 Only the two reviewed archive digests are accepted.
 
 ## B2 · lifecycle
@@ -51,9 +52,12 @@ Only the two reviewed archive digests are accepted.
 Start with an empty private directory for Alpha.4. Repeat in another empty
 directory for Alpha.3, upgrade to Alpha.4 and restore the retained Alpha.3
 slot. A single writer switches both executables together through a relative
-`current` link and atomic rename. Each step checks both versions, policy
-validation and a direct explanation, then checks and inspects the proxy
-configuration. Require HTTP 200 for the allowed target, 403 with zero
+`current` link and atomic rename. The harness records both executable
+digests in memory after checking the extracted files. Before every switch,
+including rollback, it compares both files with that original record.
+On mismatch it stops without changing `current`. Each step checks both
+versions, policy validation and a direct explanation, then checks and inspects the
+proxy configuration. Require HTTP 200 for the allowed target, 403 with zero
 connections to the denied target and a clean proxy shutdown. Expect four
 pass lines in order (4, 3, 4, 3) and exit zero.
 
