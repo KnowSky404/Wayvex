@@ -152,11 +152,14 @@ impl Budget {
                     identifier(selected)?;
                 }
                 let id = identifier(id)?;
-                let members = tail
-                    .iter()
-                    .map(|m| identifier(m))
-                    .collect::<Result<_, _>>()?;
-                Item::Group { id, mode, members }
+                for member in tail {
+                    identifier(member)?;
+                }
+                Item::Group {
+                    id,
+                    mode,
+                    members: tail.to_vec(),
+                }
             }
             ["rule", id, kind, target, group] => Item::Rule {
                 id: identifier(id)?,
