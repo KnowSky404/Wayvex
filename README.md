@@ -266,13 +266,25 @@ cargo run --quiet --frozen --example migrate
 ```
 
 ```text
-Discarding change in case 1 (Reject -> Direct)
+Discarding change in case 0
+  rule: office -> tree
+Discarding change in case 1
+  rule: - -> tree
+  group: denied -> allowed
+  candidate: stop -> local
+  reason: explicit-reject -> explicit-direct
+  action: Reject -> Direct
 Activated v2 generation 3
 Restored v1 generation 4
 ```
 
-Case 1 is the second target, `lab.office.test`. A suffix rule would also
-allow that subdomain. The client discards generation 2, checks the corrected
+The example shows only changed fields. In case 0, `office.test` still
+goes direct but the rule ID changes. In case 1, `lab.office.test` moves
+from the default (`-` means no matching rule) to the new suffix rule,
+allowing a previously rejected subdomain. The unchanged third case is
+omitted. Keep policy IDs within the trusted review team.
+
+The client discards generation 2, checks the corrected
 exact rule and activates generation 3. Restoring the reviewed v1 policy
 creates a fresh generation and consumes the checkpoint. These three
 synthetic cases illustrate a review. Check the full policy before activation
