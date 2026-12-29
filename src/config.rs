@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq)]
 pub enum Target {
@@ -65,8 +66,8 @@ pub struct Config {
 
 pub struct Graph {
     pub max_age: u64,
-    pub candidates: BTreeMap<String, Candidate>,
-    pub groups: BTreeMap<String, Box<[Box<str>]>>,
+    pub candidates: BTreeMap<Arc<str>, Candidate>,
+    pub groups: BTreeMap<String, Box<[Arc<str>]>>,
     pub rules: Vec<Rule>,
     pub default: String,
 }
@@ -191,7 +192,14 @@ impl Config {
                 return Err(format!("empty group {id}"));
             }
             let mut members = Vec::with_capacity(count);
-            members.extend(fields.map(Box::from));
+            // Reuse known candidate names. Forward references and child groups
+            // remain valid and are resolved in the usual compilation order.
+            members.extend(
+                fields.map(|name| match graph.candidates.get_key_value(name) {
+                    Some((id, _)) => Arc::clone(id),
+                    None => Arc::from(name),
+                }),
+            );
             graph.groups.insert(id.into(), members.into_boxed_slice());
             return Ok(());
         }
