@@ -127,19 +127,24 @@ under `source/` and compares each Rust file with the reviewed Git tree.
 This assumes the pinned build's single-line dep-info format. Without
 `--build` only the records, fixed files and packaged binaries are checked.
 
-Keep the second output's `cache/` for `--build`. For each crate marked
-as built, the checker verifies the cached archive digest before reading
-its notice files. It compares the sorted list in REGISTRY.json and the
-packaged files with those originals, including nested notices such as
+Keep the second output's `cache/` for `--build`. For every locked crate,
+including inactive ones, the checker verifies the cached archive digest
+before reading its normalized Cargo.toml. It checks the package name and
+version and compares the declared license expression with REGISTRY.json
+exactly. This checks the declaration only. Review license obligations
+separately.
+
+For each crate marked as built, the checker compares the sorted notice
+list and packaged files with the cached originals, including nested notices such as
 fiat-crypto. Each packaged crate notice must be a regular file with one
 link. Inactive crates must list no notices. Only the Rust
 toolchain subtree `notices/rust/` is excluded from the notice inventory.
 
 Confirm dynamic dependencies, built flags against the actual Cargo build
-graph, license declarations, Rust toolchain notices and the MPL source
-offer independently. If omitting `--build`, compare the AWS-LC static
-library hash and crate notices manually. Record hashes and sizes outside
-the package.
+graph, Rust toolchain notices and the MPL source offer independently.
+If omitting `--build`, compare the AWS-LC static library hash, license
+declarations and crate notices manually. Record hashes and sizes
+outside the package.
 
 Before executing either binary, check the highest required GLIBC symbol
 version in each against the oldest glibc in the proposed test matrix.
