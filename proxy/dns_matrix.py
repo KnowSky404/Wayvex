@@ -179,8 +179,7 @@ class Matrix(DnsFixture):
             if host == "::1":
                 self.target = self.enterContext(listen(host))
                 self.proxy = self.enterContext(listen(host))
-                with listen(host) as reserve:
-                    self.listen = reserve.getsockname()
+                self.reserve_listener(host)
             self.bind_dns(resolver)
             for ingress, outlet in itertools.product(INGRESS, OUTLETS):
                 clients = profiles(ingress.split()[0], "local")

@@ -48,8 +48,14 @@ class Fixture(unittest.TestCase):
         self.target = self.enterContext(listen())
         self.addr = "127.0.0.1:%d" % self.target.getsockname()[1]
         self.head = f"CONNECT {self.addr} HTTP/1.1\r\nHost: {self.addr}\r\n".encode()
-        with listen() as reserve:
-            self.listen = reserve.getsockname()
+        self.reserve_listener("127.0.0.1")
+
+    def reserve_listener(self, host):
+        # Keep the port out of the ephemeral pool while peers and TLS files are set up.
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        self.reservation = self.enterContext(socket.socket(family))
+        self.reservation.bind((host, 0))
+        self.listen = self.reservation.getsockname()
 
     def start(self, action=None, mode="http", allowed=None):
         selection = "default direct"
@@ -72,6 +78,7 @@ class Fixture(unittest.TestCase):
         prefix = () if trace is None else (
             "strace", "-f", "-qq", "--kill-on-exit", "-e", "trace=socket,connect,accept4", "-o", trace)
         self.tracee = None
+        self.reservation.close()
         self.process = subprocess.Popen(
             [*prefix, BINARY, "serve", conf], stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
@@ -500,8 +507,7 @@ class Socks(Fixture):
             if host == "::1":
                 self.target = self.enterContext(listen(host))
                 self.addr = f"[::1]:{self.target.getsockname()[1]}"
-                with listen(host) as reserve:
-                    self.listen = reserve.getsockname()
+                self.reserve_listener(host)
             for mode in ("socks5", "socks5h", "mixed"):
                 with self.subTest(host=host, mode=mode):
                     self.start("direct", mode)
