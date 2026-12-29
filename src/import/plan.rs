@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 impl Predicate {
+    #[inline]
     fn matches(&self, target: &Target) -> bool {
         match self {
             Self::Exact(exact) => exact.0 == target.0,
