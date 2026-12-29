@@ -15,7 +15,7 @@ pub enum Action {
 struct Choice<'a> {
     // Empty for a leaf. Groups borrow the prefix through the winner, or
     // all members when unavailable, so tracing never repeats selection.
-    examined: &'a [String],
+    examined: &'a [Box<str>],
     candidate: &'a str,
     action: Action,
     reason: &'static str,
@@ -85,7 +85,7 @@ impl<'a> Policy<'a> {
         let mut order = Vec::with_capacity(graph.groups.len());
         let mut states = BTreeMap::new();
         let mut roots = graph.groups.keys();
-        let mut stack: Vec<(&str, std::slice::Iter<'_, String>)> = Vec::new();
+        let mut stack: Vec<(&str, std::slice::Iter<'_, Box<str>>)> = Vec::new();
         loop {
             let id = if let Some((id, members)) = stack.last_mut() {
                 let Some(member) = members.next() else {
@@ -94,7 +94,7 @@ impl<'a> Policy<'a> {
                     stack.pop();
                     continue;
                 };
-                member.as_str()
+                member.as_ref()
             } else {
                 let Some(root) = roots.next() else { break };
                 root.as_str()
@@ -209,14 +209,14 @@ impl<'a> Snapshot<'a> {
         for &id in &policy.order {
             let members = &graph.groups[id];
             // If none qualify, explain the first failed leaf in declaration order.
-            let winner = members.iter().position(|m| choices[m.as_str()].available());
+            let winner = members.iter().position(|m| choices[m.as_ref()].available());
             let (index, examined) = match winner {
                 Some(i) => (i, &members[..=i]),
-                None => (0, members.as_slice()),
+                None => (0, members.as_ref()),
             };
             let choice = Choice {
                 examined,
-                ..choices[members[index].as_str()]
+                ..choices[members[index].as_ref()]
             };
             choices.insert(id, choice);
         }
@@ -258,14 +258,14 @@ impl<'a> Decision<'a> {
     /// active group. A caller can stop without expanding a shared subgraph.
     pub fn trace(&self) -> impl Iterator<Item = (usize, &'a str, Visit)> {
         let mut root = Some(self.group);
-        let mut stack: Vec<std::slice::Iter<'a, String>> = Vec::new();
+        let mut stack: Vec<std::slice::Iter<'a, Box<str>>> = Vec::new();
         std::iter::from_fn(move || {
             let id = loop {
                 let Some(members) = stack.last_mut() else {
                     break root.take()?;
                 };
                 if let Some(member) = members.next() {
-                    break member.as_str();
+                    break member.as_ref();
                 }
                 stack.pop();
             };

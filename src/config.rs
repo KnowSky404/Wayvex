@@ -66,7 +66,7 @@ pub struct Config {
 pub struct Graph {
     pub max_age: u64,
     pub candidates: BTreeMap<String, Candidate>,
-    pub groups: BTreeMap<String, Vec<String>>,
+    pub groups: BTreeMap<String, Box<[Box<str>]>>,
     pub rules: Vec<Rule>,
     pub default: String,
 }
@@ -85,10 +85,12 @@ pub fn parse_with_diagnostics(input: &str) -> Result<Config, String> {
 
 fn parse_inner(input: &str, diagnostics: bool) -> Result<Config, String> {
     let mut lines = input.lines().enumerate().filter_map(|(i, line)| {
-        let fields: Vec<_> = line.split_ascii_whitespace().collect();
-        (!fields.is_empty()).then_some((i + 1, fields))
+        let line = line.trim_ascii();
+        (!line.is_empty()).then_some((i + 1, line))
     });
-    let (line, header) = lines.next().unwrap_or((1, Vec::new()));
+    let (line, header) = lines.next().unwrap_or((1, ""));
+    // One extra field is sufficient to reject an oversized header.
+    let header: Vec<_> = header.split_ascii_whitespace().take(5).collect();
     let error = |field: &'static str, reason: &'static str| {
         if diagnostics {
             format!("line {line}: field {field}: {reason}")
@@ -125,7 +127,7 @@ fn parse_inner(input: &str, diagnostics: bool) -> Result<Config, String> {
 fn parse_body<'a>(
     now: u64,
     max_age: u64,
-    lines: impl Iterator<Item = (usize, Vec<&'a str>)>,
+    lines: impl Iterator<Item = (usize, &'a str)>,
 ) -> Result<Config, String> {
     let mut config = Config {
         now,
@@ -142,29 +144,30 @@ fn parse_body<'a>(
         },
     };
     let mut ids = BTreeSet::new();
-    for (line, fields) in lines {
-        if let ["default", group] = fields.as_slice() {
+    for (line, text) in lines {
+        let mut fields = text.split_ascii_whitespace();
+        let (Some(kind), Some(id)) = (fields.next(), fields.next()) else {
+            return Err(format!("line {line}: incomplete declaration"));
+        };
+        if kind == "default" && fields.clone().next().is_none() {
             if !config.graph.default.is_empty() {
                 return Err(format!("line {line}: duplicate default"));
             }
-            config.graph.default = group.to_string();
+            config.graph.default = id.to_string();
             continue;
         }
-        let [kind, id, args @ ..] = fields.as_slice() else {
-            return Err(format!("line {line}: incomplete declaration"));
-        };
         if !id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            || *id == "-"
+            || id == "-"
         {
             return Err(format!("line {line}: invalid ID"));
         }
-        if !ids.insert(*id) {
+        if !ids.insert(id) {
             return Err(format!("line {line}: duplicate ID {id}"));
         }
         config
-            .declare(kind, id, args)
+            .declare(kind, id, fields)
             .map_err(|e| format!("line {line}: {e}"))?;
     }
     if config.graph.default.is_empty() {
@@ -174,10 +177,28 @@ fn parse_body<'a>(
 }
 
 impl Config {
-    fn declare(&mut self, kind: &str, id: &str, args: &[&str]) -> Result<(), String> {
+    fn declare(
+        &mut self,
+        kind: &str,
+        id: &str,
+        fields: std::str::SplitAsciiWhitespace<'_>,
+    ) -> Result<(), String> {
         let graph = &mut self.graph;
-        match (kind, args) {
-            ("candidate", _) => {
+        if kind == "group" {
+            // Count without storing a second copy of the member list.
+            let count = fields.clone().count();
+            if count == 0 {
+                return Err(format!("empty group {id}"));
+            }
+            let mut members = Vec::with_capacity(count);
+            members.extend(fields.map(Box::from));
+            graph.groups.insert(id.into(), members.into_boxed_slice());
+            return Ok(());
+        }
+        // Other declarations take at most three arguments.
+        let args: Vec<_> = fields.take(4).collect();
+        match (kind, args.as_slice()) {
+            ("candidate", args) => {
                 let candidate = match args {
                     ["direct"] => Candidate::Direct,
                     ["reject"] => Candidate::Reject,
@@ -199,12 +220,6 @@ impl Config {
                     _ => return Err("invalid candidate".into()),
                 };
                 graph.candidates.insert(id.into(), candidate);
-            }
-            ("group", []) => return Err(format!("empty group {id}")),
-            ("group", members) => {
-                graph
-                    .groups
-                    .insert(id.into(), members.iter().map(|s| s.to_string()).collect());
             }
             ("rule", [kind, value, group]) => graph.rules.push(Rule {
                 id: id.into(),

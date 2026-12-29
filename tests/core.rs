@@ -131,3 +131,53 @@ fn invalid_global_state_prevents_a_view_even_for_healthy_matches() {
         assert_eq!(document.snapshot().err().unwrap(), INVALID);
     }
 }
+
+#[test]
+fn declaration_arity_preserves_the_first_v1_error() {
+    for (line, reason) in [
+        ("default", "incomplete declaration"),
+        ("default -", "duplicate default"),
+        ("default - extra", "invalid ID"),
+        ("default PRIVATE extra", "duplicate ID PRIVATE"),
+        ("default other extra", "invalid declaration"),
+        ("group empty", "empty group empty"),
+        ("candidate c route 2 up extra", "invalid candidate"),
+        ("candidate c route 2 up", "future sample"),
+        ("rule r ip invalid g extra", "invalid declaration"),
+    ] {
+        let input = format!("wayvex 1 1 0\ncandidate PRIVATE direct\ndefault g\n{line}");
+        assert_eq!(
+            Document::parse_with_errors(&input, ErrorMode::Legacy)
+                .err()
+                .unwrap(),
+            format!("line 4: {reason}"),
+            "{line}"
+        );
+        for mode in [ErrorMode::Header, ErrorMode::Redacted] {
+            assert_eq!(
+                Document::parse_with_errors(&input, mode).err().unwrap(),
+                INVALID
+            );
+        }
+    }
+}
+
+#[test]
+fn long_group_line_keeps_repeated_members_in_trace_order() {
+    let pairs = 4096;
+    let input = format!(
+        "wayvex 1 1 0\r\ncandidate a route\ncandidate b route 1 down\n\
+         candidate stop reject\ncandidate later direct\n\
+         group\tg\x0c{}stop later\r\ndefault g",
+        "a\rb \t".repeat(pairs)
+    );
+    let document = Document::parse(&input).unwrap();
+    let view = document.snapshot().unwrap();
+    let decision = view.explain(&Target::parse("host", "miss.example").unwrap());
+    assert_eq!(decision.action(), Action::Reject);
+    let expected = ["g"]
+        .into_iter()
+        .chain(["a", "b"].into_iter().cycle().take(2 * pairs))
+        .chain(["stop"]);
+    assert!(decision.trace().map(|(_, id, _)| id).eq(expected));
+}
