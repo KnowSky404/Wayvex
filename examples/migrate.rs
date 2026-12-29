@@ -1,6 +1,6 @@
 //! Offline migration rehearsal. The host owns the writer and reviews both policies.
 use wayvex::Target;
-use wayvex::generation::{Generation, Scenario, compare};
+use wayvex::generation::{Change, Generation, Scenario, compare};
 use wayvex::import::Version;
 use wayvex::management::Manager;
 
@@ -20,6 +20,33 @@ group denied first stop
 rule office host office.test allowed
 default denied";
 
+fn report(change: &Change) {
+    let before = change.before();
+    let after = change.after();
+    println!("Discarding change in case {}", change.index());
+    for (field, old, new) in [
+        (
+            "rule",
+            before.rule().unwrap_or("-"),
+            after.rule().unwrap_or("-"),
+        ),
+        ("group", before.group(), after.group()),
+        (
+            "candidate",
+            before.candidate().unwrap_or("-"),
+            after.candidate().unwrap_or("-"),
+        ),
+        ("reason", before.reason(), after.reason()),
+    ] {
+        if old != new {
+            println!("  {field}: {old} -> {new}");
+        }
+    }
+    if before.action() != after.action() {
+        println!("  action: {:?} -> {:?}", before.action(), after.action());
+    }
+}
+
 // This host requires v2, no warnings and no changes across its review cases.
 fn review(
     owner: &mut Manager,
@@ -36,12 +63,7 @@ fn review(
             Ok(changes) if changes.is_empty() => return Some(staged),
             Ok(changes) => {
                 for change in changes {
-                    println!(
-                        "Discarding change in case {} ({:?} -> {:?})",
-                        change.index(),
-                        change.before().action(),
-                        change.after().action()
-                    );
+                    report(&change);
                 }
             }
             Err(error) => println!("Comparison failed ({error:?})"),
@@ -62,8 +84,8 @@ fn main() {
         observations: &[],
     });
 
-    // A suffix also admits lab.office.test, which the exact rule rejected.
-    let broad = REPLACEMENT.replace("host office.test", "suffix office.test");
+    // The renamed rule still admits office.test but now also admits its subdomains.
+    let broad = REPLACEMENT.replace("office host office.test", "tree suffix office.test");
     assert!(review(&mut owner, &original, &broad, &cases).is_none());
     assert!(owner.active().same(&original) && owner.staged().is_none());
 
