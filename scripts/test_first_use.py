@@ -112,7 +112,8 @@ def main():
             result = subprocess.run([binary.resolve(), "--version"], capture_output=True, timeout=TIMEOUT)
             require(result.returncode == 0 and not result.stderr, "version check")
             versions.append(result.stdout)
-        require(versions in ([b"0.2.0-alpha.4\n", b"0.2.0-alpha.3\n"],
+        require(versions in ([b"0.2.0-alpha.4\n", b"0.2.0-alpha.2\n"],
+                             [b"0.2.0-alpha.4\n", b"0.2.0-alpha.3\n"],
                              [b"0.2.0-alpha.3\n", b"0.2.0-alpha.2\n"]),
                 "unexpected binary version")
         with tempfile.TemporaryDirectory() as directory:
