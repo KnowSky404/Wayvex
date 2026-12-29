@@ -136,3 +136,60 @@ candidate a route"
         }
     }
 }
+
+#[test]
+fn first_error_checks_roots_then_descends_unreachable_groups_in_member_order() {
+    for (default, rule, child, expected) in [
+        ("absent", "bad", "missing", "unknown group absent"),
+        ("safe", "bad", "missing", "unknown group bad"),
+        ("safe", "safe", "missing", "unknown member missing"),
+        ("safe", "safe", "branch", "group cycle at branch"),
+        ("safe", "safe", "safe", "unknown member sibling"),
+    ] {
+        let source = format!(
+            "wayvex 1 0 0
+candidate deny reject
+group safe deny
+group a branch sibling
+group branch nested
+group nested {child}
+rule hit host hit.example {rule}
+default {default}"
+        );
+        let config = config::parse(&source).unwrap();
+        assert_eq!(Policy::compile(&config.graph).err().unwrap(), expected);
+    }
+}
+
+#[test]
+fn repeated_subgroup_compiles_once_but_traces_each_failed_visit() {
+    let config = config::parse(
+        "wayvex 1 0 0
+group a shared shared stop
+group shared offline
+candidate offline route
+candidate stop reject
+default a",
+    )
+    .unwrap();
+    let policy = Policy::compile(&config.graph).unwrap();
+    assert_eq!(policy.order, ["shared", "a"]);
+    let snapshot = policy.runtime().capture(config.health, || 0).unwrap();
+    let decision = snapshot.explain(&Target::Host("miss.example".into()));
+    assert_eq!(
+        (decision.candidate, decision.action),
+        ("stop", Action::Reject)
+    );
+    let visits: Vec<_> = decision.trace().map(|(depth, id, _)| (depth, id)).collect();
+    assert_eq!(
+        visits,
+        [
+            (0, "a"),
+            (1, "shared"),
+            (2, "offline"),
+            (1, "shared"),
+            (2, "offline"),
+            (1, "stop")
+        ]
+    );
+}
