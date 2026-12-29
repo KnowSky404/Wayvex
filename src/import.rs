@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 pub use crate::lint::Severity;
 use crate::{Action, Document, Snapshot, Target, lint};
+pub(crate) use plan::EvaluationBuffers;
 use plan::Plan;
 pub(crate) use scenario::CaseSamples;
 
