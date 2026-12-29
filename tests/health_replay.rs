@@ -86,7 +86,12 @@ fn v2_explicit_never_switches_and_latency_recomputes_each_frame() {
     let tie = [sample("a", true, Some(1)), sample("b", true, Some(1))];
     let faster = [sample("a", true, Some(0)), sample("b", true, Some(1))];
     let none = [sample("a", false, Some(0)), sample("b", true, None)];
-    let frames = [frame(100, &tie), frame(101, &faster), frame(102, &none)];
+    let frames = [
+        frame(100, &tie),
+        frame(101, &faster),
+        frame(102, &none),
+        frame(103, &tie),
+    ];
     let latency = replay(&generation(source), &target(), &frames).unwrap();
     let pinned = source.replace("latency b a", "explicit a b a");
     let explicit = replay(&generation(&pinned), &target(), &frames).unwrap();
@@ -101,11 +106,20 @@ fn v2_explicit_never_switches_and_latency_recomputes_each_frame() {
     }
     let a = (Some("a"), Route, "fresh-up");
     let b = (Some("b"), Route, "fresh-up");
+    let expected = [b, a, (None, Unavailable, "no-eligible-latency"), b];
+    assert_eq!(choices(&latency), expected);
     assert_eq!(
-        choices(&latency),
-        [b, a, (None, Unavailable, "no-eligible-latency")]
+        choices(&explicit),
+        [a, a, (Some("a"), Unavailable, "down"), a]
     );
-    assert_eq!(choices(&explicit), [a, a, (Some("a"), Unavailable, "down")]);
+
+    // Pin the middle member. Neither terminal can replace the unavailable child.
+    let nested = source.replace(
+        "group pool latency b a",
+        "candidate local direct\ngroup pool explicit child deny child local\ngroup child latency b a",
+    );
+    let steps = replay(&generation(&nested), &target(), &frames).unwrap();
+    assert_eq!(choices(&steps), expected);
 }
 
 #[test]
