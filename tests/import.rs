@@ -519,6 +519,7 @@ rule inner suffix sub.example shadowed
 group skipped first leaf
 rule exact host A.SUB.EXAMPLE root
 group shadowed first leaf
+group unused_tail first leaf
 group fallback first leaf
 default fallback";
     let imported = parse(text);
@@ -529,6 +530,7 @@ default fallback";
             (Warning, "unreachable_group", 5, "id", None),
             (Warning, "shadowed_rule", 7, "target", Some(2)),
             (Warning, "shadowed_rule", 9, "target", Some(2)),
+            (Warning, "unreachable_group", 11, "id", None),
         ]
     );
     let redacted = format!("{warnings:?}");
@@ -536,6 +538,7 @@ default fallback";
         assert!(!redacted.contains(token));
     }
     rejected(format!("{text}\ngroup cycle first cycle"), InvalidGraph);
+    rejected(format!("{text}\ncandidate future route 1 up"), InvalidGraph);
 }
 
 #[test]

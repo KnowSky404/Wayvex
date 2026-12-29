@@ -267,16 +267,13 @@ pub(super) struct Plan {
 impl Plan {
     pub(super) fn compile(body: Body<'_>) -> Result<(Self, Vec<Diagnostic>), ImportError> {
         let declarations: Vec<_> = body.rows.iter().map(Row::declaration).collect();
-        // The first pass establishes reference errors before semantic checks.
-        let errors: Vec<_> = lint::diagnose(&declarations, &[])
-            .into_iter()
-            .filter(|f| f.severity == Severity::Error)
-            .map(Diagnostic)
-            .collect();
-        if !errors.is_empty() {
+        // Reference errors suppress warnings. Keep reachability findings private
+        // until semantic checks succeed and shadowing proofs are available.
+        let mut findings = lint::diagnose(&declarations, &[]);
+        if findings.iter().any(|f| f.severity == Severity::Error) {
             return Err(ImportError {
                 kind: ErrorKind::InvalidReferences,
-                diagnostics: errors,
+                diagnostics: findings.into_iter().map(Diagnostic).collect(),
             });
         }
 
@@ -310,10 +307,8 @@ impl Plan {
         }
 
         let coverage = proofs(&body.rows, Predicate::covers);
-        let warnings = lint::diagnose(&declarations, &coverage)
-            .into_iter()
-            .map(Diagnostic)
-            .collect();
+        lint::warn_shadowed(&declarations, &coverage, &mut findings);
+        let warnings = findings.into_iter().map(Diagnostic).collect();
 
         // Move the predicates used in the proof directly into the evaluator.
         let mut rules = Vec::new();

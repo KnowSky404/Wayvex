@@ -95,7 +95,6 @@ pub(crate) fn diagnose(declarations: &[Declaration<'_>], coverage: &[Coverage]) 
     }
 
     if findings.is_empty() && supports_warnings(declarations, &ids) {
-        warn_shadowed(declarations, coverage, &mut findings);
         let mut reached = BTreeSet::new();
         while let Some(id) = roots.pop() {
             if let Kind::Group { members, .. } = declarations[ids[id]].kind
@@ -117,8 +116,10 @@ pub(crate) fn diagnose(declarations: &[Declaration<'_>], coverage: &[Coverage]) 
                 });
             }
         }
+        warn_shadowed(declarations, coverage, &mut findings);
+    } else {
+        findings.sort_by_key(|finding| (finding.line, finding.code));
     }
-    findings.sort_by_key(|finding| (finding.line, finding.code));
     findings
 }
 
@@ -163,7 +164,12 @@ fn supports_warnings(declarations: &[Declaration<'_>], ids: &BTreeMap<&str, usiz
     incoming.into_iter().all(|count| count == 0)
 }
 
-fn warn_shadowed(declarations: &[Declaration<'_>], coverage: &[Coverage], out: &mut Vec<Finding>) {
+/// Merge proven shadowing into the findings for this validated declaration list.
+pub(crate) fn warn_shadowed(
+    declarations: &[Declaration<'_>],
+    coverage: &[Coverage],
+    out: &mut Vec<Finding>,
+) {
     let is_rule = |index: usize| {
         declarations
             .get(index)
@@ -186,6 +192,7 @@ fn warn_shadowed(declarations: &[Declaration<'_>], coverage: &[Coverage], out: &
             related_line: Some(declarations[earlier].line),
         });
     }
+    out.sort_by_key(|finding| (finding.line, finding.code));
 }
 
 #[cfg(test)]
