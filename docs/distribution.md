@@ -2,7 +2,7 @@
 
 [WVX-016](https://github.com/KnowSky404/Wayvex/issues/77) · revision 1
 
-**No signed release is available.** Alpha.1 and Alpha.2 were unsigned
+**No signed release is available.** Alpha.1, Alpha.2 and [Alpha.4](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.4) are unsigned
 experiments for isolated, trusted Linux hosts. They have no maintenance
 window or guaranteed backports. The [RC compatibility contract](rc.md)
 covers source behavior. Do not use a checksum from the download page as

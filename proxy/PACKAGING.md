@@ -123,9 +123,14 @@ python3 -B scripts/check_alpha.py "$candidate" "${CANDIDATE:?}" \
 cmp "$candidate/wayvex" "$work/first-out/target/release/wayvex"
 cmp "$candidate/offline/wayvex" "$work/first-out/offline/release/wayvex"
 version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate/BUILD.json")
-python3 -B scripts/check_release.py --tag v0.2.0-alpha.4 --artifact-version "$version"
+test "$version" = 0.2.0-alpha.4
+python3 -B scripts/check_release.py
 python3 -B scripts/test_package_alpha.py
 ```
+
+For a future release, also run `python3 -B scripts/check_release.py --tag "v${PROPOSED_VERSION:?}" --artifact-version "$version"`
+with the separately reviewed new version before tagging. The existing Alpha.4
+tag cannot be proposed again.
 
 Run the record check from the trusted repository root with the independently
 reviewed full commit ID. It compares the recorded tree and version with that
@@ -194,7 +199,7 @@ numeric versions in the GNU version needs table, excluding weak references.
 Exit 0 means both fit the supplied baseline. Exit 1 with both versions
 printed means at least one exceeds it. Exit 1 without a report means the
 check could not complete. Check inputs and tool versions. Usage errors
-return 2. The Debian 13 Alpha.4 candidate reports proxy 2.38 and offline
+return 2. The public Alpha.4 archive reports proxy 2.38 and offline
 2.34. Testing against Debian 12 with `2.36` therefore fails. Stop
 qualification for that target.
 See the [Debian 12 source builds](../docs/beta2-platforms.md#debian-12-source-builds)
