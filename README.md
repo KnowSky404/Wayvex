@@ -10,7 +10,7 @@ forwarding and CONNECT on HTTP and HTTPS listeners, SOCKS5 CONNECT
 and a mixed plaintext listener.
 The [Alpha runtime](docs/specs/alpha-runtime.md) currently dials only
 explicit loopback endpoints, either Direct or through one HTTP, HTTPS, SOCKS5 or
-SOCKS5h proxy. SOCKS5 supports local pins. In Alpha.2,
+SOCKS5h proxy. SOCKS5 supports local pins. Since Alpha.2,
 Direct and SOCKS5 also support [explicit loopback DNS grants](proxy/README.md#explicit-loopback-dns)
 for approved synthetic names. HTTP, HTTPS and SOCKS5h outlets
 can receive explicitly delegated synthetic names. A mixed outlet selects
@@ -21,13 +21,12 @@ SOCKS credentials are cleartext. Use ephemeral synthetic credentials only
 in an isolated, trusted test environment.
 Read the [security policy](SECURITY.md) before reporting a concern.
 
-The [Alpha.2 preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2) is for isolated Linux
-x86-64 GNU testing. Follow the [Alpha.2 guide](https://github.com/KnowSky404/Wayvex/blob/v0.2.0-alpha.2/proxy/ALPHA.md)
-for that archive. Its proxy supports `serve` but lacks `check`, `inspect`
-and the Alpha.4 control signals. The [Alpha.1 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.1)
-requires a configuration without DNS grants. [Build and verification instructions](proxy/PACKAGING.md)
-cover both the opt-in proxy and the default offline CLI.
-On Debian 12, the published Alpha.2 proxy requires a newer glibc.
+## Try the Alpha.4 preview
+
+Download the [unsigned Linux x86-64 GNU preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.4)
+and follow the [archive verification guide](proxy/ALPHA.md#check-and-run).
+Use only owned loopback endpoints on a trusted, isolated host.
+The public proxy needs glibc 2.38 or newer. On Debian 12, keep system libraries intact.
 Follow the [local source build procedure](docs/beta2-platforms.md#debian-12-source-builds)
 and test both executables before switching.
 
@@ -43,15 +42,17 @@ test policy blocked the second request.
 python3 -B scripts/test_first_use.py --smoke /absolute/path/to/wayvex
 ```
 
-The Alpha.4 candidate adds [live replacement and redacted counters](proxy/README.md#live-configuration-and-counters)
-to the optional Linux proxy. It retains the Alpha.3 [offline proxy checks](docs/specs/alpha3-check.md)
-and [decision diagnostics](docs/specs/alpha3-inspect.md).
-See the [candidate guide](proxy/ALPHA.md) and [product roadmap](docs/roadmap.md).
+The proxy supports `serve`, [configuration checks](docs/specs/alpha3-check.md)
+and [decision previews](docs/specs/alpha3-inspect.md). Read about
+[live replacement and counters](proxy/README.md#live-configuration-and-counters)
+before using SIGHUP or SIGUSR1. Disable both signals before rolling back
+to [Alpha.2](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2), which lacks `check` and `inspect`.
+See [build verification](proxy/PACKAGING.md) and the [product roadmap](docs/roadmap.md).
 The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps the proxy limited to owned loopback on a trusted, isolated host.
 
 [中文 Wiki](https://github.com/KnowSky404/Wayvex/wiki) ·
 [Offline walkthrough](#try-an-offline-decision) ·
-[Debian build results](docs/beta2-platforms.md#alpha4-builds-at-5874664)
+[Separate Debian source builds](docs/beta2-platforms.md#alpha4-builds-at-5874664)
 
 ## Build and verify
 

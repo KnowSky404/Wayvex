@@ -1,4 +1,4 @@
-# Wayvex 0.2.0-alpha.4 · unsigned candidate
+# Wayvex 0.2.0-alpha.4 · unsigned preview
 
 Use only on an isolated, trusted Linux x86-64 GNU host. The Debian 13
 reference host uses glibc 2.41, libgcc_s and the system dynamic loader.
@@ -9,8 +9,19 @@ This preview is unsigned.
 
 ## Check and run
 
+Download the archive and `SHA256SUMS` from the [Alpha.4 release](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.4)
+into an empty private directory. The public build comes from
+[`f1866a0`](https://github.com/KnowSky404/Wayvex/commit/f1866a029e408652a881acf0bcd3f9521b8311cc3d49eb998b87a7315bd236c4).
+The proxy requires GLIBC_2.38 and the offline CLI requires GLIBC_2.34.
+Other builds can have the same filename and version. The public archive
+is 2,491,916 bytes.
+
+```text
+f942398cb3fdd1076e5b96cdad72aef75fde4e3832f893005c882ff461867cb3  wayvex-0.2.0-alpha.4-x86_64-unknown-linux-gnu.tar.gz
+```
+
 Obtain the expected archive SHA-256 through a trusted review handoff.
-Compare it with the local archive before extraction. Stop on mismatch.
+Compare it with the local archive and run `sha256sum --check --strict SHA256SUMS` before extraction. Stop on mismatch.
 An unsigned archive and its own checksum cannot authenticate a publisher.
 Unpack the verified archive into a fresh private directory. From the
 extracted top level run the following commands. Require all checksums

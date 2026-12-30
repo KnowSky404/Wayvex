@@ -15,7 +15,7 @@ the extra commands below. Keep all endpoints on owned loopback.
 | --- | --- | --- |
 | [Alpha.2 public preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2) | `serve` with optional DNS for explicitly granted `.test` names via an owned, non-forwarding fixture | [Alpha.2 instructions](https://github.com/KnowSky404/Wayvex/blob/v0.2.0-alpha.2/proxy/ALPHA.md) |
 | Alpha.3 private build | Adds `check` and `inspect` before startup | [First-use trial](releases.md#automated-first-use) |
-| Alpha.4 source candidate | Adds [reload and counters](specs/alpha4-runtime.md) | [Candidate instructions](../proxy/ALPHA.md) |
+| [Alpha.4 public preview](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.4) | Adds [reload and counters](specs/alpha4-runtime.md) | [Alpha.4 instructions](../proxy/ALPHA.md) |
 
 The unsigned previews are for isolated Linux x86-64 GNU tests. Disable
 SIGHUP and SIGUSR1 automation before rolling back from Alpha.4. Restore

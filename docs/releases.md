@@ -32,13 +32,14 @@ proposed signed archive procedure and current preview support limits.
 See the [tested platform matrix](beta2-platforms.md) for private archive
 installation, upgrade and rollback. The milestone does not publish a build.
 
-## Fourth Alpha candidate
+## Fourth Alpha preview
 
-0.2.0-alpha.4 adds [local control signals](specs/alpha4-runtime.md) to
+[0.2.0-alpha.4](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.4) adds [local control signals](specs/alpha4-runtime.md) to
 the optional Linux proxy. Existing files need no migration. SIGHUP now
 requests replacement and SIGUSR1 prints totals. Review supervisor signals
 before upgrading. Disable both signals before restoring either earlier
-version and its matching files. No tag or publication is implied.
+version and its matching files. Use the [archive guide](../proxy/ALPHA.md)
+for the public build and retain Alpha.2 for recovery.
 
 ## Third Alpha candidate (historical)
 
@@ -187,11 +188,12 @@ A changed version must outrank the base even before the first tag. A
 missing base or shallow history fails the check.
 
 Before any separately authorized tag, verify the actual proposed spelling
-even when the source version has not changed. For example, this dry run
-uses the Alpha candidate version and creates no ref.
+even when the source version has not changed. Set `PROPOSED_VERSION` to
+the reviewed, unreleased manifest version. This dry run creates no ref.
+The published Alpha.4 tag will fail this check by design.
 
 ```sh
-python3 -B scripts/check_release.py --tag v0.2.0-alpha.4
+python3 -B scripts/check_release.py --tag "v${PROPOSED_VERSION:?}"
 ```
 
 - Use exactly `v<VERSION>` for Git tags. Only tags take the lowercase
