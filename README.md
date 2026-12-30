@@ -49,6 +49,10 @@ and [decision diagnostics](docs/specs/alpha3-inspect.md).
 See the [candidate guide](proxy/ALPHA.md) and [product roadmap](docs/roadmap.md).
 The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps the proxy limited to owned loopback on a trusted, isolated host.
 
+[中文 Wiki](https://github.com/KnowSky404/Wayvex/wiki) ·
+[Offline walkthrough](#try-an-offline-decision) ·
+[Debian build results](docs/beta2-platforms.md#alpha4-builds-at-5874664)
+
 ## Build and verify
 
 Use a native linker and [rustup](https://rustup.rs/). From the repository
