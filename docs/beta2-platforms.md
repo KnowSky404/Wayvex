@@ -25,7 +25,9 @@ A working offline version check alone cannot qualify a distribution.
 Keep the existing installation on incompatible hosts. Do not replace the
 system C library. See the [Debian 12 source trial](#debian-12-source-builds)
 for a local build option. A [separate packaging trial](#debian-12-archive-trial)
-tested a newer revision on both Debian versions.
+tested a newer revision on both Debian versions. See also the
+[Alpha.4 builds at 5874664](#alpha4-builds-at-5874664) for a comparison
+of the same source built on each platform.
 
 ## B1 · verify inputs
 
@@ -177,3 +179,32 @@ Debian 12 and the published Alpha.2 on Debian 13. Both hosts shared Linux
 
 This trial covers only the digest above. It leaves the historical matrix
 unchanged. No glibc 2.34 runtime, installer or new release was tested.
+
+## Alpha.4 builds at 5874664
+
+Two independent checkouts of [`5874664`](https://github.com/KnowSky404/Wayvex/commit/587466414cdd7d4ddbb00fb2dcb506be5b41820e52c2026f5abd2c03646c363c)
+produced identical binaries and archives **within each build environment**
+using Rust 1.100.1. These unsigned local builds have the same filename and
+version. Keep them in separate directories. The published Alpha.2 proxy
+still requires a newer glibc than Debian 12 provides.
+
+| Build environment | Highest GLIBC requirement, proxy / offline | Archive SHA-256 |
+| --- | --- | --- |
+| Debian 12.15, GCC 12.2 | 2.34 / 2.34 | `28a13d68187124223fb9a8e2b4752e8e846beae0afc0e508409a18b557aaf704` |
+| Debian 13.7, GCC 14.2 | 2.38 / 2.34 | `ad801161bb3bae61b6eca45e7f08b2a592bc3105c5a4aff06459713386308ff3` |
+
+On Debian 12, use the Debian 12 build. The pair passed 60 packaged CLI
+tests, first use and rollback to a locally built Alpha.2 in a separate
+network-disabled Debian 12 container. On Debian 13, both pairs passed
+60 CLI tests each and both proxies passed all 124 [loopback tests](../proxy/ACCEPTANCE.md)
+and rollback to Alpha.2 and Alpha.3. Each proxy also passed the
+[128 recovery cycles and 16 idle periods](beta1-baseline.md#optional-recovery-checks).
+The full loopback suite ran on Debian 13 only. A symbol requirement alone
+cannot qualify an untested runtime.
+
+Follow the [package procedure](../proxy/PACKAGING.md#verify-and-exercise)
+with an independently recorded digest. Run `check_archive.py` before
+extraction and `check_alpha.py` with `--rust-docs` against the verified
+toolchain afterwards. The inventory at this revision covers 126 payload
+files plus SHA256SUMS. These checks do not authenticate the publisher or
+extend the earlier Beta.2 matrix.

@@ -63,3 +63,24 @@ critical blocker within this scope. It excluded dependency auditing. This
 evidence excludes external deployments, package signatures and human
 usability. [Distribution and maintenance](https://github.com/KnowSky404/Wayvex/issues/77)
 remain separate release gates.
+
+## V1 member storage at 5874664
+
+[PR #150](https://github.com/KnowSky404/Wayvex/pull/150) shares previously
+declared candidate names and consecutive identical group members, including
+forward references. Each occurrence still participates in the ordered trace.
+Nonconsecutive forward references can still incur reference-count overhead.
+No configuration migration is needed.
+
+Against `9d7d72e`, a synthetic offline trace with one million repeated
+references and a final winner reduced median peak RSS from 49,844 to
+18,624 KiB over seven measured runs after warmup. A deep chain stayed
+near 44 MiB. With 50,000 distinct candidates the median elapsed time rose
+from 70.267 to 71.942 ms. Expect results to vary with input and host.
+
+Both executables in each [Debian build](beta2-platforms.md#alpha4-builds-at-5874664)
+matched their public Alpha.2 counterparts on 12,500 offline decision and
+input-limit cases and 18,432 declaration-order and diagnostic cases.
+These supplemental comparisons covered exit status, stdout and stderr.
+They leave the required [170-case v1 comparison](../scripts/check_v1.py)
+and release checks in force.
