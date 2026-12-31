@@ -29,7 +29,8 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   After independent contract approval, limit implementation to the approved
   basic TCP proxy batches, reviewed dependencies and opt-in tests on owned
   loopback endpoints. Preserve strict TLS verification and the offline library.
-  No TUN, interception, real accounts, external targets or peer engines.
+  No TUN, interception, real accounts, external targets or peer engines
+  in the Alpha scope.
   Keep the following earlier exceptions confined to their test modules.
   An independently approved [offline codec contract](docs/specs/offline-vless-codec.md)
   may separately permit only dependency-free in-memory VLESS framing over
@@ -44,6 +45,13 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   No scanning, packet capture, live or unowned targets, real service profiles
   or other protocols are in scope. Keep credentials and private data out of
   code, tests and logs. No default CI network access or review gate is lifted.
+- The only exception to the external-target and live-use restrictions above
+  is the [controlled TCP pilot](docs/specs/network-pilot.md). After independent
+  code and security review and merge of its contract, develop P1–P5 in the
+  opt-in proxy workspace with offline and owned loopback tests. Keep the
+  normal builds, Alpha fixtures and default CI unchanged. Hold all live
+  trials until the separate P5 decisions and evidence for each stage.
+  No broader protocol, dependency, release or deployment authority follows.
 - Use the pinned Rust toolchain. Run `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets --frozen -- -D warnings`,
   `cargo test --workspace --frozen` and `cargo build --workspace --frozen`.
