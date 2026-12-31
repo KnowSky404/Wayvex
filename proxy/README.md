@@ -563,6 +563,14 @@ application. Only authenticated TCP CONNECT is supported. A rejected
 method returns 0xff, a policy failure returns REP 2, and BIND and UDP
 ASSOCIATE return REP 7. Switching listener protocols requires a restart.
 
+### Use curl and Git
+
+The [client guide](CLIENTS.md) covers per-command curl and Git settings
+for both listeners, certificate checks and recovery after revocation.
+The client suite requires Git with HTTPS proxy and SOCKS5h support.
+It creates a temporary Git repository and tests both clients through
+one or two proxy instances on owned loopback.
+
 ### Pilot verification
 
 After building both executables, exercise the CLI on owned loopback
@@ -574,6 +582,7 @@ python3 -B proxy/pilot_origin.py "$pilot" -f
 python3 -B proxy/pilot_dns.py "$pilot" -f
 python3 -B proxy/pilot_upstream.py "$pilot" -f
 python3 -B proxy/pilot_socks.py "$pilot" -f
+python3 -B proxy/pilot_clients.py "$pilot" -f
 WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
 

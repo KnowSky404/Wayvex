@@ -1,0 +1,136 @@
+# curl and Git with Wayvex
+
+Use [the separate pilot build](README.md#experimental-tcp-pilot) on a trusted,
+single-user Linux machine. This guide uses an owned, isolated HTTPS origin
+at `origin.test:19443`, an explicit local resolver and the matching
+[pilot 2](README.md#resolve-a-single-approved-name) or pilot 3 policy.
+Keep any [live trials](../docs/specs/network-pilot.md) separate. Do not
+publish a listener, use a real account or change system proxy or CA settings.
+
+## Verify the complete path first
+
+From the repository root, after the [pilot verification](README.md#pilot-verification)
+prerequisites, run this independent fixture. It creates its own temporary
+keys, ports, DNS records, file and Git repository. No existing proxy,
+resolver, Git configuration or checkout is needed by the clients.
+
+```sh
+pilot=proxy/target/pilot/debug/wayvex
+python3 -B -W error proxy/pilot_clients.py "$pilot" -f
+```
+
+Use curl with HTTPS proxy and SOCKS5 support and Git with HTTPS transport
+and proxy CA support. Tested with curl 8.14.1 and Git 2.56.1. The suite
+uses strace with `--kill-on-exit` for each client and its helpers. Require
+all tests to pass. Each client must call only its loopback listener, with
+no client-side DNS. The four named routes are HTTPS and SOCKS5h, each
+with Direct and with a second, independently authenticated HTTPS proxy.
+The origin checks the request and receives no proxy credentials. The
+clients check the SHA-256 digest or exact advertised ref and object ID.
+The tests also exercise a numeric control, wrong trust roots, unavailability,
+same-port recovery and confirmed policy withdrawal and restoration.
+
+## Connect to your own loopback fixture
+
+In a private directory outside any repository, set `umask 077`. Keep the
+directory at mode 0700 and create new client files at mode 0600. Use a
+fresh random username and password made of URL-safe letters and digits.
+Substitute the same pair as in the listener credential file for the
+placeholders below **inside the private files only**. Never put real
+values in commands, environment variables, traces or tickets. Use a
+different pair at the upstream. Keep two separate PEM trust files for the
+local listener and origin. Include the listener IP address in the listener
+certificate SAN and the origin DNS name in the origin certificate SAN.
+
+Use the absolute path to the feature binary in `pilot`. Check the intended
+decision and listener. Start it in a dedicated terminal and wait for
+`proxy ready` before running either client.
+
+```sh
+"$pilot" pilot-check pilot.conf &&
+"$pilot" pilot-inspect pilot.conf &&
+"$pilot" pilot-serve pilot.conf
+```
+
+For HTTPS, create `curl.conf` with the following settings.
+
+```text
+proxy = "https://127.0.0.1:18443"
+proxy-basic
+proxy-cacert = "listener-ca.pem"
+proxy-user = "USER:PASSWORD"
+```
+
+For SOCKS5 TCP, use this file instead. The `h` passes the name to Wayvex.
+Local resolution can disclose names or result in a refused IP. The local
+SOCKS exchange is plaintext and cannot authenticate the listener. Verify
+ownership of the port before sending any secrets.
+
+```text
+proxy = "socks5h://127.0.0.1:11080"
+socks5-basic
+proxy-user = "USER:PASSWORD"
+```
+
+From the private directory, use a fresh output path and compare the digest
+to an independently known value. Never consume a partial download.
+
+```sh
+env -i HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+  curl -q --config curl.conf --noproxy '' --http1.1 --proto '=https' \
+  --no-location --retry 0 --max-time 8 --fail --silent \
+  --cacert origin-ca.pem --output file.bin https://origin.test:19443/file &&
+sha256sum file.bin
+```
+
+For Git, create a separate `git.conf` with absolute paths. Use the HTTPS
+variant below, or for SOCKS5h set the proxy to
+`socks5h://USER:PASSWORD@127.0.0.1:11080` and omit the two
+`proxyAuthMethod` and `proxySSLCAInfo` lines.
+
+```text
+[http]
+    proxy = https://USER:PASSWORD@127.0.0.1:18443
+    proxyAuthMethod = basic
+    proxySSLCAInfo = /absolute/path/listener-ca.pem
+    sslVerify = true
+    sslCAInfo = /absolute/path/origin-ca.pem
+    version = HTTP/1.1
+    followRedirects = false
+    maxRetries = 0
+[credential]
+    helper =
+    interactive = false
+```
+
+Check a known ref and its exact object ID. Keep the working directory
+free of other Git or client settings.
+
+```sh
+env -i HOME="$PWD" XDG_CONFIG_HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$PWD/git.conf" \
+  GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" GIT_TERMINAL_PROMPT=0 \
+  GIT_ALLOW_PROTOCOL=https git -c protocol.version=0 ls-remote --quiet \
+  --exit-code --refs https://origin.test:19443/repo.git refs/heads/main
+```
+
+## Diagnose and recover
+
+- Check the [aggregate counters](README.md#live-configuration-and-counters)
+  with `kill -USR1 "$pid"` only after confirming the running process.
+  No admission suggests a wrong port or stopped listener. Capacity is
+  eight sessions. Setup, idle and total limits are 5, 30 and 300 seconds.
+- In these fixtures curl reports 7 for an unavailable port, 22 or 97 for a
+  denied tunnel and 60 or 35 for certificate or handshake failure. Git
+  can return 128 in all these cases. Check the generation, trust files,
+  clock, identity, method, policy and port before drawing conclusions.
+  Never disable verification, send a proxy password as origin credentials
+  or retry directly.
+- After changing policy or rotating credentials, wait for
+  `proxy reloaded generation=N`. A rejected reload leaves old access
+  active. If uncertain, block egress independently and stop the process.
+  Recheck denials before resuming.
+- Stop clients first, terminate Wayvex and verify exit. Remove temporary
+  client files and credentials. Restore a previous verified binary and
+  matching files only with all revocations preserved. Keep stopped if
+  that cannot be proven. These checks establish CLI behavior only.
