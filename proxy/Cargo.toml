@@ -15,6 +15,9 @@ path = "src/main.rs"
 [lints.rust]
 unsafe_code = "forbid"
 
+[features]
+network-pilot = []
+
 [dependencies]
 wayvex = { path = ".." }
 httparse = "=1.10.1"

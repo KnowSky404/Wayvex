@@ -381,6 +381,66 @@ Exit codes for serve are 0 for normal stop, 1 for runtime failure, 2 for
 usage and 3 for configuration failure. To roll back, stop the proxy, remove
 the test client's explicit proxy setting and use the default offline build.
 
+## Experimental TCP pilot
+
+The opt-in [controlled TCP pilot](../docs/specs/network-pilot.md) adds
+configuration checks for a single authenticated HTTPS listener. The
+ordinary build and `proxy 1` files remain loopback-only. Build separately
+from the repository root using the same prefetched dependencies.
+
+```sh
+cargo build --manifest-path proxy/Cargo.toml --target-dir proxy/target/pilot --features network-pilot --frozen
+pilot=proxy/target/pilot/debug/wayvex
+"$pilot" pilot-check pilot.conf
+"$pilot" pilot-inspect pilot.conf
+```
+
+For example, place the following files together in a private directory.
+Use the [listener certificate format](#https-listener-and-outlet) and [Basic credential
+file](#hop-authentication) described below. Private keys and credentials
+must pass the usual ownership and permission checks.
+
+`pilot.conf`
+
+```text
+pilot 1
+listen https 127.0.0.1:18443 listener.key listener.der issuer.der auth basic client.txt
+origin loopback 127.0.0.1:19443
+policy policy.wvx
+```
+
+`policy.wvx`
+
+```text
+wayvex 1 100 10
+candidate permit direct
+candidate block reject
+group allowed permit
+group denied block
+rule match ip 127.0.0.1 allowed
+default denied
+```
+
+The origin is an exact IPv4 endpoint. The `loopback` scope is for owned
+fixtures. Validation also recognizes `private` (RFC 1918) and `public`
+(global unicast with special ranges excluded), both restricted to port 443.
+These classes cannot establish ownership or actual reachability. Follow
+the separate approval rules before any live use.
+
+Both commands read files without opening sockets. A valid configuration
+can deny all access. Only a v1 Direct decision yields `decision=direct`.
+Reject, unavailable and unmapped routes yield `decision=deny`. Invalid
+files return 3 and incorrect usage returns 2. No pilot serving command is
+enabled at this stage. Roll back by returning to the ordinary build and
+its matching `proxy 1` configuration.
+
+After building both executables, exercise the CLI on owned loopback
+with the [acceptance prerequisites](ACCEPTANCE.md#reproduce).
+
+```sh
+python3 -B proxy/pilot_check.py "$pilot" proxy/target/debug/wayvex -f
+```
+
 ## Verification
 
 From the repository root with the prefetched cache, keep all proxy
