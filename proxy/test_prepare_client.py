@@ -16,7 +16,7 @@ from unittest.mock import patch
 from cryptography import x509
 
 from loopback import BINARY, authority
-from pilot_client_tools import _check_calls
+from pilot_client_tools import _check_calls, _run_git
 from pilot_site_clients import SiteFixture
 from prepare_client import SetupError, prepare, write_private
 
@@ -68,15 +68,14 @@ class PreparedFixture(SiteFixture):
             if tool == "curl":
                 args = ["curl", "-q", "--config", self.dest_dir / "curl.conf",
                         "https://origin.test/file"]
+                trace = ["strace", "-ff", "-qq", "--kill-on-exit", "-e", "trace=socket,connect",
+                         "-o", "calls"]
+                result = subprocess.run(trace + args, capture_output=True, timeout=12, cwd=home, env=env)
             else:
                 env.update(GIT_CONFIG_GLOBAL=str(self.dest_dir / "git.conf"), GIT_CONFIG_NOSYSTEM="1",
                            GIT_CEILING_DIRECTORIES=str(self.root), GIT_TERMINAL_PROMPT="0",
                            GIT_ALLOW_PROTOCOL="https")
-                args = ["git", "-c", "protocol.version=0", "ls-remote", "--quiet", "--exit-code",
-                        "--refs", "https://origin.test/repo.git", "refs/heads/main"]
-            trace = ["strace", "-ff", "-qq", "--kill-on-exit", "-e", "trace=socket,connect",
-                     "-o", "calls"]
-            result = subprocess.run(trace + args, capture_output=True, timeout=12, cwd=home, env=env)
+                result = _run_git(home, env, "https://origin.test/repo.git")
             self.assertTrue(all(s not in result.stdout + result.stderr for s in (self.local, self.remote)))
             calls = sum(_check_calls(p.read_bytes(), self.listen[1]) for p in Path(home).glob("calls.*"))
             self.assertGreater(calls, 0)
