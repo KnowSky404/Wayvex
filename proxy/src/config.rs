@@ -463,6 +463,23 @@ fn parse_outlet<'a>(
 }
 
 impl Config {
+    pub fn is_pilot(&self) -> bool {
+        #[cfg(feature = "network-pilot")]
+        {
+            self.pilot.is_some()
+        }
+        #[cfg(not(feature = "network-pilot"))]
+        false
+    }
+
+    pub fn loader(&self) -> fn(&Path) -> Option<Self> {
+        #[cfg(feature = "network-pilot")]
+        if self.is_pilot() {
+            return Self::load_pilot;
+        }
+        Self::load
+    }
+
     pub fn load(path: &Path) -> Option<Self> {
         Self::load_with_report(path, None).ok()
     }
