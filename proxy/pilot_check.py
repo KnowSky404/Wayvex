@@ -89,6 +89,40 @@ class PilotCheck(AuthFixture):
             self.path.write_text(bad)
             self.invalid()
 
+    def test_gateway_requires_verified_tls_and_independent_credentials(self):
+        upstream = authority(self.proxy.getsockname())
+        resolver = authority(self.spare.getsockname())
+        line = f"upstream https {upstream} proxy.test pin=proxy ca auth basic remote"
+        text = self.text.replace("pilot 1", "pilot 3").replace("policy policy", line + "\npolicy policy")
+        for named in (False, True):
+            cfg = text.replace(line, f"dns origin.test {resolver}\n{line}") if named else text
+            self.path.write_text(cfg)
+            for selected, decision in (("gateway route 100 up", "https"), ("other route 100 up", "deny"),
+                                       ("gateway route 100 down", "deny"), ("gateway direct", "deny")):
+                self.policy.write_text(f"wayvex 1 100 10\ncandidate {selected}\n"
+                                       f"candidate deny reject\ngroup g {selected.split()[0]}\n"
+                                       "group no deny\nrule n host origin.test g\n"
+                                       "rule i ip 127.0.0.1 g\ndefault no\n")
+                self.assertEqual(self.invoke(BINARY, "pilot-check", self.path)[0], 0)
+                dns = "required" if named else "off"
+                report = f"grant=1 protocol=connect decision={decision} dns={dns} runtime=unknown\n"
+                self.assertEqual(self.invoke(BINARY, "pilot-inspect", self.path), (0, report.encode(), b""))
+        self.path.write_text(text)
+        self.assertEqual(self.invoke(ORDINARY, "pilot-serve", self.path)[0], 2)
+        self.assertEqual(self.invoke(BINARY, "serve", self.path)[0], 3)
+        for bad in (line.replace(upstream, self.addr), line.replace(upstream, authority(self.listen)),
+                    line.replace(upstream, "10.0.0.1:443"), line.replace(upstream, "proxy.test:443"),
+                    line.replace("https", "http"), line.replace("pin=proxy", "-"),
+                    line.replace(" ca ", " "), line.replace(" ca ", " ca other "),
+                    line.replace(" auth basic remote", ""), line.replace("remote", "local"),
+                    line.replace("basic", "rfc1929"), line + "\n" + line,
+                    f"dns origin.test {upstream}\n{line}"):
+            self.path.write_text(text.replace(line, bad))
+            self.invalid()
+        self.path.write_text(text)
+        (self.root / "remote").write_bytes(self.local)  # inbound file has a final newline
+        self.invalid()
+
     def test_redacted_rejections(self):
         bind = authority(self.listen)
         for before, after in (

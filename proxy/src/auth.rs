@@ -6,7 +6,10 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 fn pair(base: &Path, file: &str) -> Option<(Zeroizing<Vec<u8>>, usize)> {
-    let mut data = Zeroizing::new(material(base, file, true, 512)?);
+    parse_pair(Zeroizing::new(material(base, file, true, 512)?))
+}
+
+fn parse_pair(mut data: Zeroizing<Vec<u8>>) -> Option<(Zeroizing<Vec<u8>>, usize)> {
     if data.last() == Some(&b'\n') {
         data.pop();
     }
@@ -29,9 +32,18 @@ pub struct Basic {
 impl Basic {
     pub fn load(base: &Path, file: &str) -> Option<Self> {
         let (data, _) = pair(base, file)?;
+        Self::encode(&data)
+    }
+
+    fn encode(data: &[u8]) -> Option<Self> {
         let mut token = Zeroizing::new(vec![0; 684]); // base64 of up to 511 bytes
-        let len = Base64::encode(&data, &mut token).ok()?.len();
+        let len = Base64::encode(data, &mut token).ok()?.len();
         Some(Self { token, len })
+    }
+
+    #[cfg(feature = "network-pilot")]
+    pub fn same_credential(&self, other: &Self) -> bool {
+        (self.token.ct_eq(&other.token[..]) & self.len.ct_eq(&other.len)).into()
     }
 
     pub fn accepts(&self, value: &[u8]) -> bool {
@@ -80,5 +92,19 @@ impl Password {
 
     pub fn request(&self) -> &[u8] {
         &self.packet[..self.len]
+    }
+}
+
+#[cfg(all(test, feature = "network-pilot"))]
+#[test]
+fn pilot_compares_the_parsed_basic_pair() {
+    let parse = |bytes: &[u8]| {
+        let (data, _) = parse_pair(Zeroizing::new(bytes.to_vec())).unwrap();
+        Basic::encode(&data).unwrap()
+    };
+    let first = parse(b"a:b:c");
+    assert!(first.same_credential(&parse(b"a:b:c\n")));
+    for different in [b"x:b:c".as_slice(), b"a:b:d", b"a:b", b"a:b:c "] {
+        assert!(!first.same_credential(&parse(different)));
     }
 }

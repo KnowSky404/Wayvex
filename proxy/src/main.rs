@@ -122,11 +122,19 @@ async fn establish(
         Protocol::Http(_) => http::Error::Gateway.response().into_bytes(),
         Protocol::Socks(_) => socks::failure(1),
     };
-    let https = match plan.fixed() {
+    // A resolving plan has no fixed route. Bind its transport to the grant
+    // before DNS and require the very same result before opening a socket.
+    let transport = plan.fixed();
+    #[cfg(feature = "network-pilot")]
+    let transport = config.pilot.as_ref().map(|g| g.expected()).or(transport);
+    let https = match transport {
         Some(Route::Https(_, index)) => Some(config.profiles.https.get(index).ok_or_else(gateway)?),
         _ => None,
     };
     let basic = https.and_then(|(_, auth)| auth.as_ref());
+    if config.is_pilot() && https.is_some() && basic.is_none() {
+        return Err(gateway());
+    }
     let password = |index: Option<usize>| {
         index
             .map(|i| config.profiles.passwords.get(i).ok_or_else(gateway))
@@ -200,6 +208,12 @@ async fn establish(
                 .map_err(|_| gateway())?;
         }
         Route::Http(_) | Route::Https(..) if forward_head.is_none() => {
+            // Never turn a locally verified IP into delegated DNS.
+            #[cfg(feature = "network-pilot")]
+            let requested = match &config.pilot {
+                Some(grant) => grant.tunnel_target(),
+                None => requested,
+            };
             peer_early = http::connect(&mut peer, &requested, basic)
                 .await
                 .map_err(|_| gateway())?;

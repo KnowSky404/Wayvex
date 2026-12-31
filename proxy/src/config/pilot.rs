@@ -1,6 +1,7 @@
 //! A pilot grant survives policy denial so a reload cannot silently change its scope.
 use super::{
-    Config, Destination, Listener, Route, RoutePlan, authority, basic, local, read, split_auth,
+    Basic, Config, Destination, Listener, Profiles, Route, RoutePlan, authority, basic, local,
+    read, split_auth,
 };
 use crate::{dns, tls};
 use std::{
@@ -24,10 +25,17 @@ struct Resolution {
 }
 
 #[derive(Eq, PartialEq)]
+struct Gateway {
+    peer: SocketAddrV4,
+    trust: tls::Trust,
+}
+
+#[derive(Eq, PartialEq)]
 pub struct Grant {
     endpoint: SocketAddrV4,
     scope: Scope,
     dns: Option<Resolution>,
+    gateway: Option<Gateway>,
 }
 
 pub fn name(host: &str) -> Option<String> {
@@ -81,25 +89,66 @@ fn public(ip: Ipv4Addr) -> bool {
         )
 }
 
-impl Grant {
-    fn parse(line: &str, listen: SocketAddr) -> Option<Self> {
-        let (scope, value) = line.strip_prefix("origin ")?.split_once(' ')?;
+impl Scope {
+    fn parse(scope: &str) -> Option<Self> {
+        match scope {
+            "loopback" => Some(Self::Loopback),
+            "private" => Some(Self::Private),
+            "public" => Some(Self::Public),
+            _ => None,
+        }
+    }
+
+    fn endpoint(self, value: &str, listen: SocketAddr) -> Option<SocketAddrV4> {
         let SocketAddr::V4(endpoint) = authority(value)? else {
             return None;
         };
         if SocketAddr::V4(endpoint) == listen || endpoint.to_string() != value {
             return None;
         }
-        let scope = match scope {
-            "loopback" if endpoint.ip().is_loopback() => Scope::Loopback,
-            "private" if endpoint.port() == 443 && endpoint.ip().is_private() => Scope::Private,
-            "public" if endpoint.port() == 443 && public(*endpoint.ip()) => Scope::Public,
-            _ => return None,
+        match self {
+            Self::Loopback if endpoint.ip().is_loopback() => Some(endpoint),
+            Self::Private if endpoint.port() == 443 && endpoint.ip().is_private() => Some(endpoint),
+            Self::Public if endpoint.port() == 443 && public(*endpoint.ip()) => Some(endpoint),
+            _ => None,
+        }
+    }
+}
+
+impl Gateway {
+    fn load(
+        base: &Path,
+        line: &str,
+        scope: Scope,
+        listen: SocketAddr,
+        client: &Basic,
+        profiles: &mut Profiles,
+    ) -> Option<Self> {
+        let fields: Vec<_> = line.split(' ').collect();
+        let (fields, auth) = split_auth(&fields);
+        let ["upstream", "https", addr, material @ ..] = fields else {
+            return None;
         };
+        let peer = scope.endpoint(addr, listen)?;
+        let credential = basic(base, auth)??;
+        if client.same_credential(&credential) {
+            return None;
+        }
+        let (upstream, trust) = tls::Upstream::load_pilot(base, material)?;
+        profiles.https.push((upstream, Some(credential)));
+        Some(Self { peer, trust })
+    }
+}
+
+impl Grant {
+    fn parse(line: &str, listen: SocketAddr) -> Option<Self> {
+        let (scope, value) = line.strip_prefix("origin ")?.split_once(' ')?;
+        let scope = Scope::parse(scope)?;
         Some(Self {
-            endpoint,
+            endpoint: scope.endpoint(value, listen)?,
             scope,
             dns: None,
+            gateway: None,
         })
     }
 
@@ -121,7 +170,14 @@ impl Grant {
     }
 
     pub fn expected(&self) -> Route {
-        Route::Direct(self.endpoint.into())
+        match &self.gateway {
+            Some(gateway) => Route::Https(gateway.peer.into(), 0),
+            None => Route::Direct(self.endpoint.into()),
+        }
+    }
+
+    pub fn tunnel_target(&self) -> Destination {
+        Destination::Address(self.endpoint.into())
     }
 
     pub fn permits(&self, requested: &Destination, plan: &RoutePlan) -> bool {
@@ -141,17 +197,22 @@ impl Grant {
     fn routes(&self, policy: &str) -> Option<HashMap<Destination, RoutePlan>> {
         let doc = Document::parse(policy).ok()?;
         let snapshot = doc.snapshot().ok()?;
-        let direct = |target: &Destination| -> Option<bool> {
-            Some(snapshot.explain(&target.policy_target()?).action() == Action::Direct)
+        let allowed = |target: &Destination| -> Option<bool> {
+            let decision = snapshot.explain(&target.policy_target()?);
+            Some(if self.gateway.is_some() {
+                decision.action() == Action::Route && decision.candidate() == "gateway"
+            } else {
+                decision.action() == Action::Direct
+            })
         };
-        let address = Destination::Address(self.endpoint.into());
+        let address = self.tunnel_target();
         let mut routes = HashMap::new();
         if let Some(dns) = &self.dns {
             // Validate the grant even when denied. Do not export the IP as a second key.
             let grant = dns::Grant::new_pilot(&dns.host, *self.endpoint.ip())?;
             let resolver = dns::Resolver::new(dns.resolver)?;
             let requested = Destination::Name(dns.host.clone(), self.endpoint.port());
-            if direct(&requested)? && direct(&address)? {
+            if allowed(&requested)? && allowed(&address)? {
                 routes.insert(
                     requested,
                     RoutePlan::Resolve {
@@ -160,7 +221,7 @@ impl Grant {
                     },
                 );
             }
-        } else if direct(&address)? {
+        } else if allowed(&address)? {
             routes.insert(address, RoutePlan::Fixed(self.expected()));
         }
         Some(routes)
@@ -171,10 +232,16 @@ impl Config {
     pub fn load_pilot(path: &Path) -> Option<Self> {
         let base = path.parent()?;
         let text = read(path)?;
-        let lines: Vec<_> = text.lines().take(6).collect();
-        let (listener, origin, dns, policy) = match lines.as_slice() {
-            ["pilot 1", listener, origin, policy] => (listener, origin, None, policy),
-            ["pilot 2", listener, origin, dns, policy] => (listener, origin, Some(dns), policy),
+        let lines: Vec<_> = text.lines().take(7).collect();
+        let (listener, origin, dns, upstream, policy) = match lines.as_slice() {
+            ["pilot 1", listener, origin, policy] => (listener, origin, None, None, policy),
+            ["pilot 2", listener, origin, dns, policy] => {
+                (listener, origin, Some(dns), None, policy)
+            }
+            ["pilot 3", listener, origin, up, policy] => (listener, origin, None, Some(up), policy),
+            ["pilot 3", listener, origin, dns, up, policy] => {
+                (listener, origin, Some(dns), Some(up), policy)
+            }
             _ => return None,
         };
         let fields: Vec<_> = listener.split(' ').collect();
@@ -192,6 +259,20 @@ impl Config {
             return None;
         }
         let credential = basic(base, auth)??;
+        let mut profiles = Profiles::default();
+        if let Some(line) = upstream {
+            let gateway =
+                Gateway::load(base, line, grant.scope, listen, &credential, &mut profiles)?;
+            if gateway.peer == grant.endpoint
+                || grant
+                    .dns
+                    .as_ref()
+                    .is_some_and(|d| d.resolver == gateway.peer.into())
+            {
+                return None;
+            }
+            grant.gateway = Some(gateway);
+        }
         let listener = Listener::Https(tls::listener(base, material)?, Some(credential));
         let routes = grant.routes(&read(&base.join(file))?)?;
         Some(Self {
@@ -199,7 +280,7 @@ impl Config {
             listener,
             listen,
             routes,
-            profiles: Default::default(),
+            profiles,
         })
     }
 
@@ -211,7 +292,11 @@ impl Config {
             .iter()
             .any(|(key, plan)| grant.permits(key, plan))
         {
-            "direct"
+            if grant.gateway.is_some() {
+                "https"
+            } else {
+                "direct"
+            }
         } else {
             "deny"
         };

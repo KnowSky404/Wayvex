@@ -83,6 +83,16 @@ pub async fn accept(acceptor: &TlsAcceptor, socket: TcpStream) -> Option<crate::
     Some(Box::new(stream))
 }
 
+// Preserve the exact DER inputs used to build the pilot connection.
+// Comparing paths or parsed trust anchors alone would miss file replacement.
+#[cfg(feature = "network-pilot")]
+#[derive(Eq, PartialEq)]
+pub struct Trust {
+    expected: ServerName<'static>,
+    pin: Certificate,
+    root: Certificate,
+}
+
 pub struct Upstream {
     connector: TlsConnector,
     expected: ServerName<'static>,
@@ -94,19 +104,48 @@ impl Upstream {
         let [san, pin, roots @ ..] = args else {
             return None;
         };
-        let expected = if let Ok(ip) = san.parse::<IpAddr>() {
-            ServerName::from(ip)
-        } else {
-            let host = Destination::dns_name(san)?;
-            ServerName::try_from(host).ok()?
-        };
+        let expected = Self::identity(san)?;
         let pin = match *pin {
             "-" => None,
             file => Some(certificate(base, file.strip_prefix("pin=")?)?),
         };
+        Some(Self {
+            connector: Self::connector(&certificates(base, roots)?)?,
+            expected,
+            pin,
+        })
+    }
+
+    #[cfg(feature = "network-pilot")]
+    pub fn load_pilot(base: &Path, args: &[&str]) -> Option<(Self, Trust)> {
+        let [san, pin, root] = args else {
+            return None;
+        };
+        let trust = Trust {
+            expected: Self::identity(san)?,
+            pin: certificate(base, pin.strip_prefix("pin=")?)?,
+            root: certificate(base, root)?,
+        };
+        let upstream = Self {
+            connector: Self::connector(std::slice::from_ref(&trust.root))?,
+            expected: trust.expected.clone(),
+            pin: Some(trust.pin.clone()),
+        };
+        Some((upstream, trust))
+    }
+
+    fn identity(san: &str) -> Option<ServerName<'static>> {
+        if let Ok(ip) = san.parse::<IpAddr>() {
+            Some(ServerName::from(ip))
+        } else {
+            ServerName::try_from(Destination::dns_name(san)?).ok()
+        }
+    }
+
+    fn connector(roots: &[Certificate]) -> Option<TlsConnector> {
         let mut trust = RootCertStore::empty();
-        for root in certificates(base, roots)? {
-            trust.add(root).ok()?;
+        for root in roots {
+            trust.add(CertificateDer::from(root.as_ref())).ok()?;
         }
         let provider = aws_lc_rs::default_provider();
         let mut config = ClientConfig::builder_with_provider(Arc::new(provider))
@@ -117,11 +156,7 @@ impl Upstream {
         config.alpn_protocols = vec![HTTP.to_vec()];
         config.resumption = Resumption::disabled();
         config.enable_early_data = false;
-        Some(Self {
-            connector: TlsConnector::from(Arc::new(config)),
-            expected,
-            pin,
-        })
+        Some(TlsConnector::from(Arc::new(config)))
     }
 
     pub async fn connect(&self, socket: TcpStream) -> io::Result<crate::Stream> {
@@ -142,4 +177,20 @@ impl Upstream {
         }
         Ok(Box::new(stream))
     }
+}
+
+#[cfg(all(test, feature = "network-pilot"))]
+#[test]
+fn pilot_trust_compares_normalized_identity_and_full_der() {
+    // Only equality is under test. The loopback suite supplies real DER.
+    let trust = |name, pin, root| Trust {
+        expected: Upstream::identity(name).unwrap(),
+        pin: Certificate::from(vec![pin]),
+        root: Certificate::from(vec![root]),
+    };
+    let initial = trust("gateway.test", 1, 2);
+    assert!(initial == trust("Gateway.TEST", 1, 2));
+    assert!(initial != trust("other.test", 1, 2));
+    assert!(initial != trust("gateway.test", 3, 2));
+    assert!(initial != trust("gateway.test", 1, 3));
 }
