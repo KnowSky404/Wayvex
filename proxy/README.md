@@ -488,6 +488,56 @@ budget is part of setup. Positive answers last for their TTL up to
 cache. Changing the resolver or name requires a restart. No system DNS,
 alternate dial or fallback to a numeric client request.
 
+### Use one authenticated HTTPS upstream
+
+The [pilot 3 profile](../docs/specs/pilot-routing.md) can send CONNECT
+through an operator-controlled TLS proxy. Here is a loopback example.
+Prepare the upstream certificate, root and a separate credential in the
+[same formats as the ordinary proxy](#https-listener-and-outlet).
+
+```text
+pilot 3
+listen https 127.0.0.1:18443 listener.key listener.der issuer.der auth basic client.txt
+origin loopback 127.0.0.1:19443
+dns origin.test 127.0.0.1:15353
+upstream https 127.0.0.1:20443 proxy.test pin=proxy.der ca.der auth basic gateway.txt
+policy policy.wvx
+```
+
+`policy.wvx`
+
+```text
+wayvex 1 100 10
+candidate gateway route 100 up
+candidate block reject
+group allowed gateway
+group denied block
+rule service host origin.test allowed
+rule address ip 127.0.0.1 allowed
+default denied
+```
+
+Require both decisions to select the available Route candidate
+`gateway`. Direct denies the request in this mode. Omit the DNS row for a
+numeric client request. Inspect reports `decision=https` or `decision=deny`.
+The service identity `proxy.test` is checked against the proxy certificate.
+It is never resolved. Bind the proxy to the same address scope and port
+rules as the origin. Keep all endpoints distinct.
+
+Wayvex verifies TLS 1.3, HTTP/1.1 ALPN, the certificate chain, expected
+identity and exact pinned leaf before sending the upstream Basic pair.
+It sends a new CONNECT for the numeric origin even if the client supplied
+a name. The upstream must enforce that destination independently. Verify
+the origin certificate at the client. A successful CONNECT alone proves
+neither the final destination nor its identity.
+
+Use a fresh credential for each hop. Changing the upstream IP, identity,
+pin or trust root requires a controlled restart. A reload with changed
+trust bytes fails even when the file names stay the same. Check for an
+acknowledged generation after rotating credentials. On failure, isolate
+egress on both hosts and shut down as described above. No retry or Direct
+fallback is available.
+
 ### Pilot verification
 
 After building both executables, exercise the CLI on owned loopback
@@ -497,6 +547,7 @@ with the [acceptance prerequisites](ACCEPTANCE.md#reproduce).
 python3 -B proxy/pilot_check.py "$pilot" proxy/target/debug/wayvex -f
 python3 -B proxy/pilot_origin.py "$pilot" -f
 python3 -B proxy/pilot_dns.py "$pilot" -f
+python3 -B proxy/pilot_upstream.py "$pilot" -f
 WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
 
