@@ -31,6 +31,8 @@ GIT = ["git", "--no-replace-objects", "--no-lazy-fetch",
        "-c", "protocol.version=0", "-c", "transfer.bundleURI=false",
        "-c", "fetch.fsckObjects=true", "-c", "fetch.unpackLimit=1",
        "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
+PACK_ENTRY = re.compile(r"(?:tmp_(?:pack|idx|rev)_[A-Za-z0-9]{6}|"
+                        r"pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.(?:pack|idx|rev))")
 cancelled = False
 
 
@@ -123,22 +125,103 @@ def listener(binary, profile, deadline):
         raise Rejected("shutdown")
 
 
-def directory_size(root):
+@contextmanager
+def output_entries(root, parts, git_running, deadline, proxy):
+    # Reopen each component without following replacements between scans.
+    # Keep only the current directory open, even for a wide output tree.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    try:
+        for index, name in enumerate(parts):
+            if index and index % 64 == 0:
+                check(deadline, proxy)
+            try:
+                child = os.open(name, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not git_running:
+                    raise
+                yield fd, ()
+                return
+            os.close(fd)
+            fd = child
+        with os.scandir(fd) as children:
+            yield fd, children
+    finally:
+        os.close(fd)
+
+
+def directory_size(root, *, git_running=False, deadline=None, proxy=None):
     total = entries = 0
-    pending = [root]
+    pending = [()]
+    waited = False
+    if deadline is None:
+        deadline = float("inf")
+
+    def inspect(fd, parts, name):
+        nonlocal waited
+        info = os.lstat(name, dir_fd=fd)
+        # Git unlinks a temporary file and probes symlink support during
+        # init. All transient entries share one bounded wait per scan.
+        probe = stat.S_ISLNK(info.st_mode) and info.st_nlink <= 1
+        unlinked = stat.S_ISREG(info.st_mode) and info.st_nlink == 0
+        installing = (stat.S_ISREG(info.st_mode) and info.st_nlink == 2
+                      and parts == ("partial", ".git", "objects", "pack")
+                      and PACK_ENTRY.fullmatch(name))
+        if git_running and (probe or unlinked or installing):
+            if not waited:
+                check(deadline, proxy)
+                time.sleep(min(0.02, max(0, deadline - time.monotonic())))
+                check(deadline, proxy)
+                waited = True
+            # Git installs a pack by linking and then removing its temporary
+            # name. The first listing can miss the new name or see both.
+            if installing:
+                try:
+                    current = os.lstat(name, dir_fd=fd)
+                except FileNotFoundError:
+                    return None
+                if (stat.S_ISREG(current.st_mode) and current.st_nlink == 1
+                        and os.path.samestat(info, current)):
+                    return None
+                raise Rejected("output")
+            # A symlink must disappear. An unlinked regular file can also
+            # be atomically replaced by a new regular file. Count its size
+            # using a fresh lookup, never a cached DirEntry or a link target.
+            current = os.lstat(name, dir_fd=fd)
+            if unlinked and stat.S_ISREG(current.st_mode) and current.st_nlink == 1:
+                return current
+            raise Rejected("output")
+        return info
+
     while pending:
-        with os.scandir(pending.pop()) as children:
+        check(deadline, proxy)
+        parts = pending.pop()
+        with output_entries(root, parts, git_running, deadline, proxy) as (fd, children):
             for child in children:
-                info = child.stat(follow_symlinks=False)
                 entries += 1
+                if entries > 4096:
+                    raise Rejected("size")
+                if entries % 64 == 0:
+                    check(deadline, proxy)
+                try:
+                    info = inspect(fd, parts, child.name)
+                except FileNotFoundError:
+                    if git_running:
+                        continue
+                    raise
+                if info is None:
+                    # Discard a stale pack listing. One strict scan with no
+                    # transient exceptions or additional wait must succeed.
+                    return directory_size(root, deadline=deadline, proxy=proxy)
                 if stat.S_ISDIR(info.st_mode):
-                    pending.append(child.path)
+                    pending.append((*parts, child.name))
                 elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                     total += info.st_size
+                    if total > LIMIT:
+                        raise Rejected("size")
                 else:
                     raise Rejected("output")
-                if entries > 4096 or total > LIMIT:
-                    raise Rejected("size")
+    check(deadline, proxy)
     return total
 
 
@@ -182,11 +265,8 @@ def execute(args, home, deadline, *, proxy=None, config=None, output=None):
                     if os.fstat(result.fileno()).st_size > TEXT_LIMIT:
                         raise Rejected("response")
                     if output:
-                        # Git renames lock and pack files while it works.
-                        try:
-                            directory_size(output)
-                        except FileNotFoundError:
-                            pass
+                        directory_size(output, git_running=args[:len(GIT)] == GIT,
+                                       deadline=deadline, proxy=proxy)
             finally:
                 os.close(descriptor)
         finally:
@@ -195,7 +275,7 @@ def execute(args, home, deadline, *, proxy=None, config=None, output=None):
         if client.returncode:
             raise Rejected("client" if proxy else "repository")
         if output:
-            directory_size(output)
+            directory_size(output, deadline=deadline, proxy=proxy)
         result.seek(0)
         data = result.read(TEXT_LIMIT + 1)
         if len(data) > TEXT_LIMIT:
@@ -342,10 +422,11 @@ def run(binary, source, action, url, path):
                 result = verified_clone(output, home, deadline)
         check(deadline)
         if output:
-            directory_size(output)
+            directory_size(output, deadline=deadline)
             partial = output / "partial"
             if list(output.iterdir()) != [partial]:
                 raise Rejected("output")
+            check(deadline)
             partial.rename(output / ("repo" if action == "clone" else "file.bin"))
         return result
 
