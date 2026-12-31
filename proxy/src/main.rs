@@ -400,6 +400,25 @@ async fn run(
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let command = args.next();
+    #[cfg(feature = "network-pilot")]
+    if let Some(command @ ("pilot-check" | "pilot-inspect")) =
+        command.as_ref().and_then(|arg| arg.to_str())
+    {
+        let (Some(file), None) = (args.next(), args.next()) else {
+            eprintln!("Usage: wayvex {command} FILE");
+            return ExitCode::from(2);
+        };
+        let Some(config) = Config::load_pilot(Path::new(&file)) else {
+            eprintln!("invalid pilot configuration");
+            return ExitCode::from(3);
+        };
+        if command == "pilot-inspect" {
+            println!("{}", config.pilot_report());
+        } else {
+            println!("valid pilot configuration");
+        }
+        return ExitCode::SUCCESS;
+    }
     let Some(command @ ("serve" | "check" | "inspect")) =
         command.as_ref().and_then(|arg| arg.to_str())
     else {

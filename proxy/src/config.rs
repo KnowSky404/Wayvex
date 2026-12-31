@@ -1,4 +1,6 @@
 mod inspect;
+#[cfg(feature = "network-pilot")]
+pub mod pilot;
 
 use crate::{
     auth::{Basic, Password},
@@ -153,6 +155,8 @@ impl RoutePlan {
 }
 
 pub struct Config {
+    #[cfg(feature = "network-pilot")]
+    pub pilot: Option<pilot::Grant>,
     pub listener: Listener,
     pub listen: SocketAddr,
     pub routes: HashMap<Destination, RoutePlan>,
@@ -630,6 +634,8 @@ impl Config {
             }
         }
         Ok(Self {
+            #[cfg(feature = "network-pilot")]
+            pilot: None,
             listener,
             listen,
             routes,
