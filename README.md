@@ -51,7 +51,9 @@ See [build verification](proxy/PACKAGING.md) and the [product roadmap](docs/road
 The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps the proxy limited to owned loopback on a trusted, isolated host.
 
 The [controlled TCP pilot](docs/specs/network-pilot.md) defines a separate
-development path. Live trials are on hold. The preview remains loopback-only.
+development path. The [manual public HTTPS check](docs/specs/public-check.md)
+has a separate, limited scope. Operator infrastructure trials remain on
+hold and the preview remains loopback-only.
 
 [中文 Wiki](https://github.com/KnowSky404/Wayvex/wiki) ·
 [Offline walkthrough](#try-an-offline-decision) ·
