@@ -49,7 +49,17 @@ fn parse_names(rows: &[&str], loopback: bool) -> Option<Vec<String>> {
     let mut names = Vec::with_capacity(rows.len());
     for row in rows {
         let host = name(row.strip_prefix("site ")?.strip_suffix(":443")?)?;
-        if host.ends_with(".invalid")
+        // Some URL parsers treat an empty hexadecimal component ("0x")
+        // as zero. Refuse mixed numeric forms before delegating to a
+        // possibly different parser. Leave pinned profiles unchanged.
+        let numeric = host.split('.').all(|part| {
+            part.bytes().all(|b| b.is_ascii_digit())
+                || part
+                    .strip_prefix("0x")
+                    .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        if numeric
+            || host.ends_with(".invalid")
             || host.ends_with(".onion")
             || (!loopback && host.ends_with(".test"))
             || names.contains(&host)
@@ -71,6 +81,10 @@ mod tests {
             "127.1",
             "127.0.0.1",
             "0x7f.1",
+            "192.0x.2.1",
+            "0X.0x01",
+            "0x7f.0X",
+            "0X.0x.00.1",
             "[::1]",
             "*.example",
             "example.",
@@ -96,8 +110,8 @@ mod tests {
         assert!(parse_names(&["site a.example:8443"], true).is_none());
         assert!(parse_names(&[], true).is_none());
         assert_eq!(
-            parse_names(&["site A.Example:443", "site b.example:443"], false).unwrap(),
-            ["a.example", "b.example"]
+            parse_names(&["site A.Example:443", "site 0x.b.example:443"], false).unwrap(),
+            ["a.example", "0x.b.example"]
         );
     }
 }

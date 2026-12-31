@@ -202,6 +202,7 @@ class PilotCheck(AuthFixture):
             self.path.write_text(text.replace(listener, bind).replace("basic remote", "basic local"))
             self.invalid()
         for bad in ("", "site origin.test:0443", "site *.test:443", "site 127.0.0.1:443",
+                    "site 192.0x.2.1:443", "site 0X.1:443", "site 0x7f.0X:443",
                     "site a.onion:443", "site b.invalid:443", "site name.local:443",
                     line + "\nsite origin.test:443", line + "\ndns origin.test " + peer,
                     "\n".join(f"site site{n}.test:443" for n in range(33)),
