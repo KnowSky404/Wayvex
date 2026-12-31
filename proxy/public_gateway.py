@@ -18,8 +18,9 @@ class _Protocol(asyncio.StreamReaderProtocol):
         super().data_received(data)
 
 
-async def _pump(reader, writer):
+async def _pump(reader, writer, deadline):
     while block := await reader.read(16384):
+        managed_check.check_deadline(deadline)
         writer.write(block)
         await writer.drain()
 
@@ -77,8 +78,8 @@ async def serve_one(listener: socket.socket, context: ssl.SSLContext,
         local.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         await local.drain()
         async with asyncio.TaskGroup() as tasks:
-            pumps = (tasks.create_task(_pump(client, platform)),
-                     tasks.create_task(_pump(remote, local)))
+            pumps = (tasks.create_task(_pump(client, platform, report.deadline)),
+                     tasks.create_task(_pump(remote, local, report.deadline)))
             _, pending = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()

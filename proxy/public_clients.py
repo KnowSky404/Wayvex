@@ -122,8 +122,14 @@ async def curl(root, profile, proxy, deadline, report):
     home.mkdir(mode=0o700)
     trace = [STRACE, "-ff", "-qq", "--kill-on-exit", "-e", "trace=socket,connect",
              "-e", "signal=none", "-o", root / "sockets"]
+    # Cap curl by the remaining overall budget, even after slow setup.
+    # A rounded zero would disable curl's own timeout.
+    milliseconds = min(12000, int((deadline - time.monotonic()) * 1000))
+    if milliseconds < 1:
+        raise TimeoutError
     command = [CURL, "-q", "--config", profile.root / "curl.conf", "--suppress-connect-headers",
-               "--head", "--http1.1", "--max-time", "12", "--no-fail", "--header", "Accept:",
+               "--head", "--http1.1", "--max-time", f"{milliseconds / 1000:.3f}",
+               "--no-fail", "--header", "Accept:",
                "--header", "User-Agent:", "--header", "Connection: close", "https://example.com/"]
     env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home), "LC_ALL": "C", "PATH": "/usr/bin:/bin"}
     use_client.check(deadline, proxy)

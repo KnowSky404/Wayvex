@@ -341,6 +341,33 @@ sys.exit(c.main(sys.argv[1:]))
             self.assertTrue(b"attempts=1" in err and err.endswith(b"cleanup=ok\n"))
         self.assertEqual((self.connections, self.requests), (3, 1))
 
+    async def test_expired_relay_never_writes_buffered_bytes(self):
+        # The parent timeout callback may still be queued when the read
+        # completes. Check the time after each read in the relay task itself.
+        with patch.object(cli.managed_check, "time") as clock:
+            clock.monotonic.return_value = 0
+            writes = []
+
+            class Buffered:
+                count = 0
+
+                async def read(self, _):
+                    self.count += 1
+                    clock.monotonic.return_value = 16
+                    return b"synthetic" if self.count == 1 else b""
+
+                def write(self, _):
+                    writes.append(True)
+
+                async def drain(self):
+                    pass
+
+            stream = Buffered()
+            with self.assertRaises(TimeoutError):
+                await public_gateway._pump(stream, stream, 15)
+            self.assertEqual(stream.count, 1)
+            self.assertEqual(writes, [])
+
     async def test_changed_trust_and_expired_work_never_dial(self):
         async with self.platform() as peer:
             with patch.object(cli, "canonical", return_value=b"different roots"):
