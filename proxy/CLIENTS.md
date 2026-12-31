@@ -165,7 +165,7 @@ independently trusted location for these files.
 ```sh
 umask 077
 pilot="$PWD/proxy/target/pilot/debug/wayvex"
-work=$(mktemp -d "$HOME/.wayvex-XXXXXXXX")
+work=$(mktemp -d "$HOME/.wayvex-XXXXXXXX") &&
 mkdir -m 700 "$work/input" "$work/home"
 ```
 
@@ -188,7 +188,10 @@ out of band. A certificate downloaded from an unverified endpoint cannot
 establish the gateway identity. Keep the gateway private key on the
 gateway. Use separate trust anchors for the gateway and websites.
 The tool rejects the gateway root or leaf in the origin CA store, even
-inside a larger bundle. Supply only independently selected website CAs.
+inside a larger bundle, including reuse of their public keys. Supply only
+standard `CERTIFICATE` PEM blocks for independently selected website CAs,
+with whitespace between blocks. Other labels, comments and keys are rejected.
+Only validated certificates are written to the new bundle.
 Keep all these inputs out of Git and logs. Use a private editor
 or a protected file transfer for credentials. Avoid passwords in commands.
 
@@ -213,12 +216,13 @@ P5 still applies to infrastructure qualification.
 
 ```sh
 profile="$work/profile"
-python3 -B proxy/prepare_client.py "$pilot" "$work/input" "$profile"
-"$pilot" pilot-check "$profile/pilot.conf"
+python3 -B proxy/prepare_client.py "$pilot" "$work/input" "$profile" &&
+"$pilot" pilot-check "$profile/pilot.conf" &&
 "$pilot" pilot-inspect "$profile/pilot.conf"
 ```
 
-The output directory must not exist. All files are private. The helper
+Stop on any failure. Never start with a pre-existing profile after a
+failed preparation. The output directory must not exist. All files are private. The helper
 makes a fresh random application credential and a deny-by-default policy.
 For HTTPS it also creates a separate listener CA and a leaf for 127.0.0.1
 valid for about seven days. It retains only the public CA certificate.
@@ -239,18 +243,31 @@ Start the service in the foreground in one terminal and wait for
 For a separate terminal, set `work` to the same private directory and
 set `profile="$work/profile"`. Use the same synthetic sites above only
 with your own running test fixtures. These commands do not install the
-proxy system-wide.
+proxy system-wide. Restrict client egress to the listener independently,
+and Wayvex to the authorized gateway. An empty or missing config can
+otherwise allow a direct connection. Keep the checked files unchanged
+while running the following block.
 
 ```sh
-cd "$work/home"
-env -i HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
-  curl -q --config "$profile/curl.conf" --head https://origin.test/file \
-  --output /dev/null --write-out '%{response_code}\n'
-env -i HOME="$PWD" XDG_CONFIG_HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
-  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$profile/git.conf" \
-  GIT_CEILING_DIRECTORIES="$work" GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
-  git -c protocol.version=0 ls-remote --quiet --exit-code --refs \
-  https://origin.test/repo.git refs/heads/main
+(
+  set -eu
+  profile="$work/profile"
+  cd "$work/home"
+  test -s "$profile/git.conf"
+  test -s "$profile/curl.conf"
+  grep -Eq '^proxy = "(https|socks5h)://127\.0\.0\.1:[0-9]+"$' "$profile/curl.conf"
+  env -i HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+    git config --file "$profile/git.conf" --get http.proxy \
+    '^(https|socks5h)://[0-9a-f]{32}:[0-9a-f]{64}@127\.0\.0\.1:[0-9]+$' >/dev/null
+  env -i HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+    curl -q --config "$profile/curl.conf" --head https://origin.test/file \
+    --output /dev/null --write-out '%{response_code}\n'
+  env -i HOME="$PWD" XDG_CONFIG_HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$profile/git.conf" \
+    GIT_CEILING_DIRECTORIES="$work" GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+    git -c protocol.version=0 ls-remote --quiet --exit-code --refs \
+    https://origin.test/repo.git refs/heads/main
+)
 ```
 
 Stop all clients before stopping Wayvex. To rotate, generate a new

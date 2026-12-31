@@ -157,6 +157,40 @@ class Prepared(PreparedFixture):
                 self.invoke(3)
                 self.assertFalse(self.dest_dir.exists())
 
+    def test_only_audited_standard_ca_blocks_reach_the_client(self):
+        source = self.source / "origins.pem"
+        ordinary = source.read_bytes()
+        extra = subprocess.run(
+            ["openssl", "x509", "-inform", "DER", "-trustout", "-addtrust", "serverAuth"],
+            input=(self.source / "root.der").read_bytes(), capture_output=True,
+            check=True, timeout=5).stdout
+        self.assertTrue(extra.startswith(b"-----BEGIN TRUSTED CERTIFICATE-----"))
+        for bundle in (ordinary + extra, extra + ordinary, ordinary + b"trailing junk",
+                       ordinary + b"-----BEGIN CERTIFICATE-----\nnot-a-certificate\n",
+                       ordinary + ssl.DER_cert_to_PEM_cert((self.root / "origin").read_bytes()).encode()):
+            source.write_bytes(bundle)
+            self.invoke(3)
+            self.assertFalse(self.dest_dir.exists())
+        source.write_bytes(b"\n" + ordinary.replace(b"\n", b"\r\n") + b"\n")
+        self.invoke()
+        published = self.dest_dir / "origins.pem"
+        self.assertTrue(published.read_bytes() == ordinary)
+        trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        before = set(trust.get_ca_certs(binary_form=True))
+        trust.load_verify_locations(cafile=str(published))
+        self.assertTrue(set(trust.get_ca_certs(binary_form=True)) - before
+                        == {(self.root / "origin-ca").read_bytes()})
+
+    def test_wrong_listener_ca_fails_before_gateway(self):
+        self.invoke()
+        (self.dest_dir / "listener-ca.pem").write_bytes((self.source / "origins.pem").read_bytes())
+        self.launch(self.dest_dir / "pilot.conf", trace=self.trace, command="pilot-serve")
+        for tool in ("curl", "git"):
+            code, data = self.client_run(tool)
+            self.assertNotEqual(code, 0)
+            self.assertFalse(bool(data))
+        self.verify_gateway_only(0)
+
     def test_untrusted_parent_and_changed_directory(self):
         original = Path.lstat
 

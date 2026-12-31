@@ -1,5 +1,6 @@
 """Prepare a private pilot 4 profile offline. See CLIENTS.md for inputs and scope."""
 
+import base64
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -11,6 +12,12 @@ import ssl
 import stat
 import subprocess
 import sys
+import warnings
+
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.utils import CryptographyDeprecationWarning
 
 from client_identity import listener_identity
 
@@ -142,7 +149,7 @@ def client_files(profile, upstream):
     if https:
         curl.extend(["proxy-basic", f'proxy-cacert = "{path}/listener-ca.pem"',
                      f'proxy-capath = "{path}/empty"'])
-        git.extend(["\tproxyAuthMethod = basic", "\tproxySSLVerify = true",
+        git.extend(["\tproxyAuthMethod = basic",
                     f"\tproxySSLCAInfo = {path}/listener-ca.pem"])
     else:
         curl.append("socks5-basic")
@@ -161,20 +168,40 @@ def check_files(binary, profile):
             raise SetupError(command)
 
 
+def public_key(der):
+    # Some system bundles contain older roots issued with zero serials.
+    # A future parser that rejects a certificate fails this check closed.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*serial number.*",
+                                category=CryptographyDeprecationWarning)
+        certificate = x509.load_der_x509_certificate(der)
+    return certificate.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+
+
 def check_origin_trust(material):
-    bundle = material["origins.pem"]
-    if b"PRIVATE KEY" in bundle or b"-----BEGIN CERTIFICATE-----" not in bundle:
-        raise SetupError("origin-trust")
+    # OpenSSL CAfile and cadata can recognize different PEM labels. Parse
+    # every input block ourselves and export only the checked certificates.
+    excluded = {public_key(material[name]) for name in ("root.der", "gateway.der")}
     trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    trust.load_verify_locations(cadata=bundle.decode("ascii"))
-    counts = trust.cert_store_stats()
-    # Never copy the proxy's trust into the origin verifier, even as one
-    # element of an otherwise valid bundle. Reject non-CA certificates too.
-    if not counts["x509_ca"] or counts["x509"] != counts["x509_ca"]:
+    certificates = []
+    block = re.compile(rb"-----BEGIN CERTIFICATE-----\r?\n([A-Za-z0-9+/=\r\n]+)"
+                       rb"\r?\n-----END CERTIFICATE-----(?:\r?\n|\Z)")
+    bundle = material["origins.pem"].strip(b" \t\r\n")
+    offset = 0
+    while offset < len(bundle):
+        match = block.match(bundle, offset)
+        if not match:
+            raise SetupError("origin-trust")
+        der = base64.b64decode(b"".join(match[1].splitlines()), validate=True)
+        if public_key(der) in excluded:
+            raise SetupError("shared-trust")
+        trust.load_verify_locations(cadata=der)
+        certificates.append(der)
+        offset = re.compile(rb"[ \t\r\n]*").match(bundle, match.end()).end()
+    if not certificates or not set(certificates).issubset(trust.get_ca_certs(binary_form=True)):
         raise SetupError("origin-trust")
-    anchors = set(trust.get_ca_certs(binary_form=True))
-    if any(material[name] in anchors for name in ("root.der", "gateway.der")):
-        raise SetupError("shared-trust")
+    # A fresh context may already have platform roots. Never export those.
+    return "".join(ssl.DER_cert_to_PEM_cert(der) for der in certificates).encode("ascii")
 
 
 def prepare(binary: Path, source: Path, destination: Path) -> Profile:
@@ -185,7 +212,7 @@ def prepare(binary: Path, source: Path, destination: Path) -> Profile:
     material = {name: read_input(source / name, limit) for name, limit in (
         ("gateway.auth", 512), ("gateway.der", 65536), ("root.der", 65536),
         ("origins.pem", MAX_BUNDLE))}
-    check_origin_trust(material)
+    material["origins.pem"] = check_origin_trust(material)
     root = new_directory(destination)
     created = root.lstat()
     try:
@@ -220,7 +247,7 @@ def main(argv):
     except SetupError as error:
         print(f"profile rejected stage={error}", file=sys.stderr)
         return 3
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, UnsupportedAlgorithm, subprocess.SubprocessError):
         print("profile rejected stage=files-or-validation", file=sys.stderr)
         return 3
     print(profile.report())
