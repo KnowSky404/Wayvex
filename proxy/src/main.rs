@@ -226,8 +226,9 @@ async fn session(
     config: Arc<Config>,
     mut stop: watch::Receiver<()>,
     mut counts: stats::Session,
-    until: Instant,
+    start: Instant,
 ) {
+    let until = start + SETUP;
     // One absolute setup deadline covers classification, negotiation, dial and reply.
     let (mut client, protocol) = tokio::select! {
         biased;
@@ -299,6 +300,11 @@ async fn session(
     };
     counts.activate();
     let idle = counts.idle();
+    let idle = if config.is_pilot() {
+        idle.with_limit(start + Duration::from_secs(300))
+    } else {
+        idle
+    };
     let transfer = async {
         match exchange {
             Exchange::Tunnel(early) => relay::tunnel(client, peer, early, peer_early, &idle).await,
@@ -396,17 +402,7 @@ async fn run(
             accepted = listener.accept() => {
                 let Ok((client, remote)) = accepted else { failed = true; break; };
                 if remote.ip().is_loopback() && sessions.len() < limit {
-                    let start = Instant::now();
-                    let task = session(client, config.clone(), pending.clone(), stats.admit(), start + SETUP);
-                    let pilot = config.is_pilot();
-                    sessions.spawn(async move {
-                        if pilot {
-                            // This deadline covers setup and both relay directions.
-                            let _ = tokio::time::timeout_at(start + Duration::from_secs(300), task).await;
-                        } else {
-                            task.await;
-                        }
-                    });
+                    sessions.spawn(session(client, config.clone(), pending.clone(), stats.admit(), Instant::now()));
                 } else if remote.ip().is_loopback() {
                     stats.overflow();
                 }
