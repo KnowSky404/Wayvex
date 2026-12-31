@@ -114,6 +114,17 @@ env -i HOME="$PWD" XDG_CONFIG_HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
   --exit-code --refs https://origin.test:19443/repo.git refs/heads/main
 ```
 
+## Delegate names to an authorized gateway
+
+For [pilot 4](README.md#delegate-an-exact-list-of-https-sites) keep the
+same private client configurations. Use one of the approved HTTPS names
+on the default port, omitting `:19443`. Use the site's trusted CA bundle.
+Never substitute the gateway or listener root for origin verification.
+Unlike a local resolver profile, only the authenticated gateway resolves
+the name. It must independently enforce the final address restrictions.
+Disable automatic redirects even when more than one site is allowed.
+Keep the proxy in the foreground and check its readiness first.
+
 ## Diagnose and recover
 
 - Check the [aggregate counters](README.md#live-configuration-and-counters)

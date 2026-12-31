@@ -62,7 +62,7 @@ Its [routing rules](pilot-routing.md) and [client tests](../../proxy/CLIENTS.md)
 leave the Alpha boundary unchanged. Each infrastructure trial requires
 its own evidence and explicit P5 go decision.
 
-The planned [personal client mode](daily-client.md) would require explicit
+The [personal client mode](daily-client.md) requires explicit
 application settings and an authorized HTTPS proxy for exact sites.
 The proposed S4 [manual public check](public-check.md) would cover only
 the fixed managed path. Neither qualifies operator infrastructure under P5.

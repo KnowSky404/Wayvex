@@ -173,6 +173,59 @@ class PilotCheck(AuthFixture):
         (self.root / "local").chmod(0o644)
         self.invalid()
 
+    def test_delegated_sites_are_explicit_bounded_and_redacted(self):
+        peer = authority(self.proxy.getsockname())
+        listener = self.text.splitlines()[1]
+        gateway = f"upstream https loopback {peer} proxy.test pin=proxy ca auth basic remote"
+        line = "site Origin.TEST:443"
+        text = f"pilot 4\n{listener}\n{gateway}\n{line}\npolicy policy\n"
+        self.policy.write_text(
+            "wayvex 1 100 10\ncandidate gateway route 100 up\ncandidate block reject\n"
+            "group yes gateway\ngroup no block\nrule one host origin.test yes\ndefault no\n")
+        variants = ((listener, "connect"),
+                    (f"listen socks5 {authority(self.listen)} auth rfc1929 local", "socks5"))
+        for bind, protocol in variants:
+            for count, allowed in ((1, 1), (32, 1), (1, 0)):
+                names = ["origin.test" if allowed else "denied.test"]
+                names += [f"s{i}.test" for i in range(count - 1)]
+                rows = "\n".join(f"site {n}:443" for n in names)
+                self.path.write_text(text.replace(listener, bind).replace(line, rows))
+                decision = "https" if allowed else "deny"
+                report = (f"sites={count} allowed={allowed} protocol={protocol} "
+                          f"decision={decision} dns=delegated runtime=unknown\n").encode()
+                self.assertEqual(self.invoke(BINARY, "pilot-check", self.path),
+                                 (0, b"valid pilot configuration\n", b""))
+                self.assertEqual(self.invoke(BINARY, "pilot-inspect", self.path), (0, report, b""))
+            for command in ("check", "inspect", "serve"):
+                self.assertEqual(self.invoke(BINARY, command, self.path)[0], 3)
+            self.assertEqual(self.invoke(ORDINARY, "pilot-serve", self.path)[0], 2)
+            self.path.write_text(text.replace(listener, bind).replace("basic remote", "basic local"))
+            self.invalid()
+        for bad in ("", "site origin.test:0443", "site *.test:443", "site 127.0.0.1:443",
+                    "site a.onion:443", "site b.invalid:443", "site name.local:443",
+                    line + "\nsite origin.test:443", line + "\ndns origin.test " + peer,
+                    "\n".join(f"site site{n}.test:443" for n in range(33)),
+                    "site a.test:443\npolicy policy\n" + line):
+            self.path.write_text(text.replace(line, bad))
+            self.invalid()
+        for bad in (gateway.replace("loopback ", ""), gateway.replace("loopback", "public"),
+                    gateway.replace(peer, authority(self.listen)), gateway.replace("pin=proxy", "-"),
+                    gateway.replace(" ca ", " ca other "), gateway.replace("https", "http"),
+                    gateway.split(" auth")[0], gateway + "\n" + gateway):
+            self.path.write_text(text.replace(gateway, bad))
+            self.invalid()
+        self.path.write_text(text.replace("pilot 4", "pilot 3"))
+        self.invalid()
+        # No lookups or dials even for syntactically valid non-loopback peers.
+        for scope in ("private 10.1.2.3", "public 172.32.0.1"):
+            for port in (443, 1024, 65535, 0, 80, 1023, 65536):
+                profile = text.replace("loopback " + peer, f"{scope}:{port}")
+                self.path.write_text(profile)
+                self.assertEqual(self.invoke(BINARY, "pilot-check", self.path)[0], 3)
+                self.path.write_text(profile.replace("Origin.TEST", "site.example"))
+                expected = 0 if port in (443, 1024, 65535) else 3
+                self.assertEqual(self.invoke(BINARY, "pilot-check", self.path)[0], expected)
+
     def invalid(self):
         for command in ("pilot-check", "pilot-inspect", "pilot-serve"):
             result = self.invoke(BINARY, command, self.path)
