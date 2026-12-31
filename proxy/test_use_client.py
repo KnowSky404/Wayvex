@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from git_origin import GitOrigin
 from loopback import BINARY, listen
@@ -129,7 +130,7 @@ class Tasks(PreparedFixture):
             count += 1
             self.assertIsNotNone(reply, "unexpected gateway attempt")
             self.assertLessEqual(count, 4)
-            with self.tunnel(failed_handshake=untrusted):
+            with self.tunnel(failed_handshake=untrusted, check_success=expected == 0):
                 with self.target.accept()[0] as raw:
                     raw.settimeout(5)
                     if untrusted:
@@ -154,13 +155,14 @@ class Tasks(PreparedFixture):
                             if action != "download" or expected != 3:
                                 raise
         result, clients, gateways = future.result()
+        data = self.completed(result, expected, keep=keep)
         self.assertEqual((clients, gateways), (count, count))
         if reply is not None:
             if action == "clone" and callable(reply):
                 self.assertGreater(count, 0)
             else:
                 self.assertEqual(count, 1)
-        return self.completed(result, expected, keep=keep)
+        return data
 
     def successful(self):
         origin = GitOrigin(self.root)
@@ -202,6 +204,21 @@ class Tasks(PreparedFixture):
     def test_socks5h_download_ref_and_clone(self):
         self.socks()
         self.successful()
+
+    def test_gateway_shutdown_cannot_mask_a_client_failure(self):
+        forward = self.forward_site
+
+        def late_reset(failed_handshake):
+            forward(failed_handshake)
+            return ConnectionResetError()
+
+        with patch.object(self, "forward_site", side_effect=late_reset):
+            self.assertEqual(self.task("head", response(b"")), b"status=200\n")
+            redirect = response(b"", status=b"302 Found")
+            with self.assertRaisesRegex(AssertionError, "status"):
+                self.task("head", redirect)
+            with self.assertRaises(ConnectionResetError):
+                self.task("head", redirect, expected=3)
 
     def test_bad_requests_fail_closed(self):
         for url in ("https://other.test/", "https://user:pw@origin.test/", "http://origin.test/",

@@ -44,17 +44,39 @@ def relay(peer, origin, *, failed_handshake):
                 # Send close_notify without waiting for the other side to close.
                 peer.setblocking(False)
                 try:
-                    peer.unwrap().close()
+                    raw = peer.unwrap()
                 except (ssl.SSLWantReadError, ssl.SSLEOFError):
                     # The origin has finished and all writes completed.
                     # A client can already have closed this last TLS hop.
                     pass
+                except (ConnectionResetError, BrokenPipeError) as error:
+                    # Only the final outer shutdown, after origin EOF.
+                    return error
+                else:
+                    raw.close()
                 return
             (origin if source is peer else peer).sendall(block)
     raise AssertionError("fixture tunnel timed out")
 
 
 class RelayClose(unittest.TestCase):
+    def test_reset_is_deferred_only_at_final_outer_shutdown(self):
+        peer, origin = Mock(), Mock()
+        peer.pending.return_value = 0
+        origin.recv.return_value = b""
+        with patch.object(select, "select", return_value=([origin], [], [])):
+            for error in (ConnectionResetError(), BrokenPipeError()):
+                peer.unwrap.side_effect = error
+                self.assertIs(relay(peer, origin, failed_handshake=False), error)
+            for error in (TimeoutError, ssl.SSLError):
+                peer.unwrap.side_effect = error
+                with self.assertRaises(error):
+                    relay(peer, origin, failed_handshake=False)
+            peer.unwrap.side_effect = None
+            peer.unwrap.return_value.close.side_effect = ConnectionResetError
+            with self.assertRaises(ConnectionResetError):
+                relay(peer, origin, failed_handshake=False)
+
     def test_only_gateway_read_at_origin_eof_can_be_deferred(self):
         peer, origin = Mock(), Mock()
         peer.pending.return_value = 1
@@ -132,17 +154,18 @@ class SiteFixture(ClientFixture):
                     return relay(peer, origin, failed_handshake=failed_handshake)
 
     @contextmanager
-    def tunnel(self, *, failed_handshake=False, verified_client=False):
+    def tunnel(self, *, failed_handshake=False, check_success=False):
         gateway = self.workers.submit(self.forward_site, failed_handshake)
         try:
             yield
         finally:
             shutdown = gateway.result(timeout=12)
-        # Reached only if the body completed without an exception. Only
-        # allowed() verifies the inner close, client exit and digest or ref
-        # together before leaving this context.
+        # Reached only after the body verified the inner close. Opt in
+        # exclusively where the caller also requires successful client exit
+        # and verifies its result (one task can span several tunnels).
         if shutdown is not None and not (
-                verified_client and not failed_handshake and isinstance(shutdown, BrokenPipeError)):
+                check_success and not failed_handshake
+                and isinstance(shutdown, (BrokenPipeError, ConnectionResetError))):
             raise shutdown
 
     def launch_site(self, socks):
@@ -157,7 +180,7 @@ class SiteFixture(ClientFixture):
 
     def allowed(self, tool, query=False):
         self.assertFalse(query)
-        with self.tunnel(verified_client=True):
+        with self.tunnel(check_success=True):
             super().allowed(tool)
 
     def verify_gateway_only(self, attempts):
