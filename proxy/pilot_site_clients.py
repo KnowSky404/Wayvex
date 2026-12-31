@@ -7,11 +7,14 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from unittest.mock import Mock, patch
 
-from auth_loopback import basic
+from auth_loopback import basic, password
 from https_loopback import issue
 from loopback import OK, authority, receive
-from pilot_clients import ClientFixture
+from matrix import address
+from pilot_clients import BODY, ClientFixture
+from pilot_socks import AUTH_OK, CONNECT, HELLO, METHOD
 
 ALLOW = ("wayvex 1 100 10\ncandidate gateway route 100 up\ncandidate block reject\n"
          "group yes gateway\ngroup no block\nrule site host origin.test yes\ndefault no\n")
@@ -23,7 +26,15 @@ def relay(peer, origin, *, failed_handshake):
     while time.monotonic() < deadline:
         ready = [peer] if peer.pending() else select.select([peer, origin], [], [], 1)[0]
         for source in ready:
-            block = source.recv(16384)
+            try:
+                block = source.recv(16384)
+            except BrokenPipeError as error:
+                # An outer TLS read can try to write an alert to a client
+                # that has already quit. Defer this one case to the caller
+                # only after proving no origin bytes remain to be relayed.
+                if source is peer and not failed_handshake and not origin.recv(1):
+                    return error
+                raise
             if not block:
                 # In the negative CA case the origin has sent a fatal TLS
                 # alert. The client can abort first, so there is no clean
@@ -41,6 +52,44 @@ def relay(peer, origin, *, failed_handshake):
                 return
             (origin if source is peer else peer).sendall(block)
     raise AssertionError("fixture tunnel timed out")
+
+
+class RelayClose(unittest.TestCase):
+    def test_only_gateway_read_at_origin_eof_can_be_deferred(self):
+        peer, origin = Mock(), Mock()
+        peer.pending.return_value = 1
+        closed = BrokenPipeError()
+        peer.recv.side_effect = closed
+        origin.recv.return_value = b""
+        self.assertIs(relay(peer, origin, failed_handshake=False), closed)
+        origin.recv.assert_called_once_with(1)
+        with self.assertRaises(BrokenPipeError):
+            relay(peer, origin, failed_handshake=True)
+        origin.recv.return_value = b"x"
+        with self.assertRaises(BrokenPipeError):
+            relay(peer, origin, failed_handshake=False)
+        for error in (TimeoutError, ssl.SSLError, ConnectionResetError):
+            peer.recv.side_effect = error
+            with self.assertRaises(error):
+                relay(peer, origin, failed_handshake=False)
+
+    def test_origin_read_and_both_writes_are_strict(self):
+        peer, origin = Mock(), Mock()
+        peer.pending.return_value = 0
+        with patch.object(select, "select", return_value=([origin], [], [])):
+            origin.recv.side_effect = BrokenPipeError
+            with self.assertRaises(BrokenPipeError):
+                relay(peer, origin, failed_handshake=False)
+            origin.recv.side_effect = None
+            origin.recv.return_value = b"reply"
+            peer.sendall.side_effect = BrokenPipeError
+            with self.assertRaises(BrokenPipeError):
+                relay(peer, origin, failed_handshake=False)
+        peer.pending.return_value = 1
+        peer.recv.return_value = b"request"
+        origin.sendall.side_effect = BrokenPipeError
+        with self.assertRaises(BrokenPipeError):
+            relay(peer, origin, failed_handshake=False)
 
 
 class SiteFixture(ClientFixture):
@@ -80,15 +129,21 @@ class SiteFixture(ClientFixture):
                     origin.settimeout(5)
                     origin.connect(endpoint)
                     peer.sendall(OK)
-                    relay(peer, origin, failed_handshake=failed_handshake)
+                    return relay(peer, origin, failed_handshake=failed_handshake)
 
     @contextmanager
-    def tunnel(self, *, failed_handshake=False):
+    def tunnel(self, *, failed_handshake=False, verified_client=False):
         gateway = self.workers.submit(self.forward_site, failed_handshake)
         try:
             yield
         finally:
-            gateway.result(timeout=12)
+            shutdown = gateway.result(timeout=12)
+        # Reached only if the body completed without an exception. Only
+        # allowed() verifies the inner close, client exit and digest or ref
+        # together before leaving this context.
+        if shutdown is not None and not (
+                verified_client and not failed_handshake and isinstance(shutdown, BrokenPipeError)):
+            raise shutdown
 
     def launch_site(self, socks):
         self.is_socks = socks
@@ -102,7 +157,7 @@ class SiteFixture(ClientFixture):
 
     def allowed(self, tool, query=False):
         self.assertFalse(query)
-        with self.tunnel():
+        with self.tunnel(verified_client=True):
             super().allowed(tool)
 
     def verify_gateway_only(self, attempts):
@@ -113,6 +168,61 @@ class SiteFixture(ClientFixture):
 
 
 class SiteClients(SiteFixture):
+    def test_late_gateway_close_needs_a_verified_client(self):
+        self.launch_site(False)
+        forward = self.forward_site
+
+        def late_close(failed_handshake):
+            forward(failed_handshake)
+            return BrokenPipeError()
+
+        with patch.object(self, "forward_site", side_effect=late_close):
+            self.allowed("curl")
+            run = self.client_run
+            for damaged in (BODY[:-1], b"x" + BODY[1:]):
+                def corrupt(tool):
+                    code, data = run(tool)
+                    self.assertTrue(data == BODY)
+                    return code, damaged
+
+                with patch.object(self, "client_run", side_effect=corrupt):
+                    with self.assertRaisesRegex(AssertionError, "download digest mismatch"):
+                        self.allowed("curl")
+            self.expected = b"wrong ref"
+            with self.assertRaisesRegex(AssertionError, "Git ref mismatch"):
+                self.allowed("git")
+        with patch.object(self, "forward_site", return_value=BrokenPipeError()):
+            with self.assertRaises(BrokenPipeError), self.tunnel():
+                pass
+        self.verify_gateway_only(4)
+        self.assertEqual(self.arrivals, 4)
+
+    def test_client_observes_origin_close_notify(self):
+        self.launch_site(True)
+
+        def read_file():
+            trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            trust.load_verify_locations(self.origin_ca)
+            with socket.socket() as client:
+                client.settimeout(5)
+                client.connect(self.listen)
+                client.sendall(HELLO + password(self.local) + CONNECT + address(*self.dest))
+                self.assertTrue(receive(client, 4) == METHOD + AUTH_OK)
+                reply = receive(client, 10)
+                self.assertTrue(len(reply) == 10 and reply.startswith(b"\x05\0\0\x01"))
+                with trust.wrap_socket(client, server_hostname=self.host,
+                                       suppress_ragged_eofs=False) as tls:
+                    tls.sendall(b"GET /file HTTP/1.1\r\nHost: origin.test\r\n\r\n")
+                    # Wait for the origin's TLS close before sending ours.
+                    self.assertTrue(receive(tls).partition(b"\r\n\r\n")[2] == BODY)
+                    tls.unwrap().close()
+
+        with self.tunnel():
+            client = self.pool.submit(read_file)
+            self.origin("curl", client)
+            client.result(timeout=8)
+        self.verify_gateway_only(1)
+
     def test_https(self):
         self.launch_site(False)
         self.check_recovery(False, query=False)

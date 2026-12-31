@@ -147,6 +147,12 @@ class Tasks(PreparedFixture):
                             self.assertTrue(b"\r\nHost: origin.test\r\n" in data, "wrong origin Host")
                             packet = reply
                         tls.sendall(packet)
+                        try:
+                            tls.unwrap().close()
+                        except ssl.SSLEOFError:
+                            # curl can abort a truncated or oversized download.
+                            if action != "download" or expected != 3:
+                                raise
         result, clients, gateways = future.result()
         self.assertEqual((clients, gateways), (count, count))
         if reply is not None:
@@ -336,6 +342,7 @@ u.subprocess.Popen = observed
                         raw.settimeout(5)
                         with self.context.wrap_socket(raw, server_side=True) as tls:
                             tls.sendall(origin.reply(request(tls)))
+                            tls.unwrap().close()
                 with self.tunnel(failed_handshake=True), self.target.accept()[0] as raw:
                     raw.settimeout(5)
                     with self.context.wrap_socket(raw, server_side=True) as tls:
