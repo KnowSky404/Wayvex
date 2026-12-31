@@ -83,7 +83,7 @@ def pilot(expected: str | None = None):
 
 
 def ports(material: Material, origin_port=443) -> tuple[int, int]:
-    """Use disjoint halves of the dynamic port range without testing availability."""
+    """Use disjoint bands above Linux’s default ephemeral pool (32768–60999)."""
     if not isinstance(material, Material) or type(origin_port) is not int:
         raise SetupError("origin-endpoint")
     if material.scope == "loopback":
@@ -94,12 +94,13 @@ def ports(material: Material, origin_port=443) -> tuple[int, int]:
     seed = hashlib.sha256(material.der).digest()
 
     def choose(base, word):
-        offset = int.from_bytes(word, "big") % 8192
+        offset = int.from_bytes(word, "big") % 2048
         if base + offset == origin_port:
             offset ^= 1
         return base + offset
 
-    return choose(49152, seed[:2]), choose(57344, seed[2:4])
+    # Occupied ports (including on hosts with a custom range) still stop the run.
+    return choose(61440, seed[:2]), choose(63488, seed[2:4])
 
 
 @dataclass(frozen=True, repr=False)

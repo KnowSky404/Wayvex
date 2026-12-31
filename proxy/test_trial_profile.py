@@ -108,7 +108,8 @@ class ProfileTests(unittest.TestCase):
             pair = trial.ports(material, port)
             self.assertEqual(pair, trial.ports(material, port))
             self.assertNotEqual(*pair)
-            self.assertTrue(all(49152 <= p <= 65535 and p != port for p in pair))
+            self.assertTrue(61440 <= pair[0] < 63488 <= pair[1] <= 65535)
+            self.assertNotIn(port, pair)
         for port in trial.ports(self.local, 19443):
             self.assertNotIn(port, trial.ports(self.local, port))
         for material, port in ((self.live, 444), (self.live, 443.0), (self.local, 443),

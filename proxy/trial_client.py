@@ -1,4 +1,4 @@
-"""Offline operator setup for both two-host client profiles."""
+"""Prepare and use the two-host client, including the loopback rehearsal."""
 
 import os
 from pathlib import Path
@@ -14,7 +14,9 @@ try:
     from prepare_client import SetupError, private_directory, read_input
     from trial_decision import hold
     from trial_material import MAX_TRANSFER, decode, fixture
-    from trial_profile import pilot, ports, profile
+    from trial_profile import pilot, profile
+    from trial_process import CURL, STRACE
+    from trial_download import listener_record, rehearse, run
     from trial_state import cli, create_state, host_check, local_answers, outside, sha
 except ImportError:
     if __name__ != "__main__":
@@ -22,9 +24,7 @@ except ImportError:
     print("HOLD stage=python-3.11-cryptography-43", file=sys.stderr)
     sys.exit(3)
 
-CURL = Path("/usr/bin/curl")
-STRACE = Path("/usr/bin/strace")
-USAGE = "./proxy/two-host client --check | prepare NEW_STATE HANDOFF"
+USAGE = "./proxy/two-host client --check | rehearse | prepare NEW_STATE HANDOFF | run STATE"
 
 
 def prerequisites():
@@ -62,11 +62,6 @@ def validate(binary, material, origin_port=443):
     binary.check()
 
 
-def listener_record(material):
-    https, socks = ports(material)
-    return f"https {https}\nsocks5 {socks}\n".encode("ascii")
-
-
 def prepare(path, source):
     material = handoff(source)
     data = material.encode()
@@ -91,7 +86,9 @@ def prepare(path, source):
 
 
 def main(argv):
-    if argv != ["--check"] and not (len(argv) == 3 and argv[0] == "prepare"):
+    if (argv not in (["--check"], ["rehearse"])
+            and not (len(argv) == 2 and argv[0] == "run")
+            and not (len(argv) == 3 and argv[0] == "prepare")):
         print(USAGE, file=sys.stderr)
         return 2
     prerequisites()
@@ -99,6 +96,10 @@ def main(argv):
         with pilot() as binary:
             validate(binary, fixture()[0], 20443)
             print(f"Profiles OK binary_sha256={binary.digest} bind=unknown trace=unknown live=HOLD")
+    elif argv == ["rehearse"]:
+        rehearse()
+    elif argv[0] == "run":
+        run(Path(argv[1]))
     else:
         prepare(Path(argv[1]), Path(argv[2]))
     return 0
