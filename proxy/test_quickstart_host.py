@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -54,8 +55,30 @@ class HostTests(unittest.TestCase):
         for rust, cargo, ok in ((good, good, True), (wrong, good, False),
                                  (good, wrong, False), (good, foreign, False)):
             with patch.object(host.Path, "read_text", return_value='[toolchain]\nchannel="1.2.3"'), \
+                    patch.object(host, "native_tools", return_value=("/tools/rustc", "/tools/cargo")), \
                     patch.object(host, "_output", side_effect=[rust, cargo]):
                 self.assertEqual(host._rust_ready(), ok)
+
+    def test_never_execute_a_rustup_shim_even_to_probe_the_version(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"PATH": root, "RUSTUP_HOME": root}):
+            directory = host.Path(root)
+            shim = directory / "rustup"
+            shim.write_text("#!/bin/sh\nexit 1\n")
+            shim.chmod(0o700)
+            os.link(shim, directory / "cargo")
+            (directory / "rustc").symlink_to(shim)
+            with patch.object(host, "_output") as launch:
+                self.assertFalse(host._rust_ready())
+                launch.assert_not_called()
+            folder = directory / "toolchains" / f"{host._channel()}-x86_64-unknown-linux-gnu" / "bin"
+            folder.mkdir(parents=True)
+            for name in ("rustc", "cargo"):
+                (folder / name).write_text("#!/bin/sh\nexit 1\n")
+                (folder / name).chmod(0o700)
+            self.assertEqual(host.native_tools(), (str(folder / "rustc"), str(folder / "cargo")))
+            (folder / "rustc").unlink()
+            os.link(shim, folder / "rustc")
+            self.assertIsNone(host.native_tools())
 
     def test_pidfd_denial_closes_descriptor(self):
         with patch.object(os, "pidfd_open", return_value=123), \

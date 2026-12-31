@@ -1,7 +1,10 @@
 """Offline checks for the Linux client fixtures. Never print tool output."""
 
+import json
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -37,16 +40,56 @@ def _base():
             os.environ["PATH"] = previous
 
 
-def _rust_ready():
-    import tomllib
-
+def _channel():
     try:
+        import tomllib
         pin = tomllib.loads((ROOT / "rust-toolchain.toml").read_text("utf-8"))["toolchain"]["channel"]
-    except (OSError, KeyError, TypeError, ValueError):
+        if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin):
+            return pin
+    except (ImportError, OSError, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _shim(path):
+    # Older rustup proxies can provision a missing toolchain on -vV.
+    # Check both symlinks and hard links without executing any proxy.
+    if path.resolve().name == "rustup":
+        return True
+    candidates = {path.with_name("rustup"), path.resolve().with_name("rustup")}
+    command = shutil.which("rustup")
+    if command:
+        candidates.add(Path(command))
+    return any(other.exists() and path.samefile(other) for other in candidates)
+
+
+def native_tools():
+    pin = _channel()
+    if not pin:
+        return None
+    names = ("rustc", "cargo")
+    paths = [Path(found).absolute() for tool in names if (found := shutil.which(tool))]
+    if len(paths) != 2 or any(_shim(path) for path in paths):
+        home = os.environ.get("RUSTUP_HOME")
+        if not home and os.environ.get("HOME"):
+            home = os.path.join(os.environ["HOME"], ".rustup")
+        if not home or not os.path.isabs(home):
+            return None
+        folder = Path(home) / "toolchains" / f"{pin}-x86_64-unknown-linux-gnu" / "bin"
+        paths = [folder / name for name in names]
+        if any(not p.is_file() or not os.access(p, os.X_OK) or _shim(p) for p in paths):
+            return None
+    return tuple(str(path.resolve()) for path in paths)
+
+
+def _rust_ready():
+    paths = native_tools()
+    if not paths:
         return False
+    pin = _channel()
     required = {f"release: {pin}".encode(), b"host: x86_64-unknown-linux-gnu"}
     return all(required.issubset(_output(tool, "-vV", build=True).splitlines())
-               for tool in ("rustc", "cargo"))
+               for tool in paths)
 
 
 def _pidfd_ready():
@@ -136,3 +179,9 @@ def missing(*, git=True):
         yield "native C compiler, archiver and linker (cc, ar, ld)"
     if not _rust_ready():
         yield "rustc and cargo matching rust-toolchain.toml (x86_64-unknown-linux-gnu)"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] not in (["daily"], ["tcp"]):
+        sys.exit(2)
+    print(json.dumps(list(missing(git=sys.argv[1] == "daily"))))

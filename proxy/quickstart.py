@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from quickstart_host import CLIENT_PATH, missing
+from quickstart_host import CLIENT_PATH, native_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "proxy/target/pilot"
@@ -93,11 +93,11 @@ def run(stage, command, env, seconds):
                 proc.wait()
             if collect():
                 raise Failed(stage)
-        if proc.returncode or interrupted:
+        if proc.returncode or interrupted or time.monotonic() >= end:
             raise Failed(stage)
         output.seek(0)
         data = output.read(4 * 1024 * 1024 + 1)
-        if len(data) > 4 * 1024 * 1024:
+        if len(data) > 4 * 1024 * 1024 or interrupted or time.monotonic() >= end:
             raise Failed(stage)
         return data
 
@@ -120,13 +120,40 @@ def digest():
         return hashlib.file_digest(binary, "sha256").hexdigest()
 
 
+def build_env():
+    # Use the same trusted, installed tools in the probe and in the build.
+    env = dict(os.environ, LC_ALL="C", RUSTUP_AUTO_INSTALL="0", CARGO_NET_OFFLINE="true")
+    pair = native_tools()
+    if pair:
+        env["RUSTC"], env["CARGO"] = pair
+    else:
+        env.pop("RUSTC", None)
+        env.pop("CARGO", None)
+    for key in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
+        env[key] = ""
+    for key in ("CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"):
+        env.pop(key, None)
+    return env
+
+
+def probe(build, git):
+    command = [sys.executable, "-E", "-s", "-B", "-W", "error",
+               "proxy/quickstart_host.py", "daily" if git else "tcp"]
+    report = json.loads(run("host", command, build, 90))
+    if not isinstance(report, list) or not all(isinstance(item, str) for item in report):
+        raise Failed("host")
+    return report
+
+
 def verify(args):
-    os.environ.update(LC_ALL="C", RUSTUP_AUTO_INSTALL="0", CARGO_NET_OFFLINE="true")
-    problems = list(missing(git="--tcp-only" not in args))
+    build = build_env()
+    problems = probe(build, git="--tcp-only" not in args)
     if problems:
         for problem in problems:
             print(f"Missing or unsupported: {problem}", file=sys.stderr)
         raise Failed("host")
+    if "CARGO" not in build or native_tools() != (build["RUSTC"], build["CARGO"]):
+        raise Failed("toolchain")
     if interrupted:
         raise Failed("interrupted")
     if "--check" in args:
@@ -137,12 +164,12 @@ def verify(args):
     # test target, client config or application proxy.
     manifest = ["--manifest-path", "proxy/Cargo.toml"]
     if "--fetch" in args:
-        env = os.environ.copy()
+        env = build.copy()
         del env["CARGO_NET_OFFLINE"]
-        run("fetch", ["cargo", "fetch", "--locked", *manifest], env, 600)
-    messages = run("build", ["cargo", "build", *manifest, "--target-dir", TARGET,
+        run("fetch", [build["CARGO"], "fetch", "--locked", *manifest], env, 600)
+    messages = run("build", [build["CARGO"], "build", *manifest, "--target-dir", TARGET,
                              "--features", "network-pilot", "--frozen", "--message-format=json"],
-                   os.environ.copy(), 1800)
+                   build, 1800)
     artifact(messages)
     before = digest()
     suites = TCP
@@ -187,11 +214,13 @@ def main(args):
                 or signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
                 or ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)):  # PR_SET_CHILD_SUBREAPER
             raise Failed("linux-python-or-supervision")
+        os.chdir(ROOT)
         verify(flags)
         return 0
     except Failed as error:
         stage = str(error)
-    except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+    except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError,
+            RuntimeError, subprocess.SubprocessError):
         stage = "environment-or-output"
     if interrupted:
         stage = "interrupted"

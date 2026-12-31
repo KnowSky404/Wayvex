@@ -21,7 +21,8 @@ class Quickstart(unittest.TestCase):
         self.output = self.enterContext(redirect_stdout(StringIO()))
         self.errors = self.enterContext(redirect_stderr(StringIO()))
         self.enterContext(patch.dict(os.environ, {"ALL_PROXY": "do-not-forward", "GIT_DIR": "private"}))
-        self.check = self.enterContext(patch.object(q, "missing", return_value=[]))
+        self.check = self.enterContext(patch.object(q, "probe", return_value=[]))
+        self.enterContext(patch.object(q, "native_tools", return_value=("/tools/rustc", "/tools/cargo")))
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.binary = self.home / "wayvex"
         self.binary.write_bytes(b"local")
@@ -37,10 +38,10 @@ class Quickstart(unittest.TestCase):
         self.events.append(stage)
         if stage == "fetch":
             self.assertNotIn("CARGO_NET_OFFLINE", env)
-            self.assertEqual(command, ["cargo", "fetch", "--locked", "--manifest-path", "proxy/Cargo.toml"])
+            self.assertEqual(command, ["/tools/cargo", "fetch", "--locked", "--manifest-path", "proxy/Cargo.toml"])
             return b""
         if stage == "build":
-            self.assertEqual(command[:2], ["cargo", "build"])
+            self.assertEqual(command[:2], ["/tools/cargo", "build"])
             self.assertIn("--frozen", command)
             self.assertEqual(command[command.index("--features") + 1], "network-pilot")
             self.assertEqual(command[command.index("--target-dir") + 1], q.TARGET)
@@ -66,7 +67,7 @@ class Quickstart(unittest.TestCase):
 
     def test_check_stops_before_build_and_fetch(self):
         q.verify({"--check", "--tcp-only"})
-        self.check.assert_called_once_with(git=False)
+        self.assertEqual(self.check.call_args.kwargs, {"git": False})
         self.check.return_value = ["git", "strace"]
         with self.assertRaisesRegex(q.Failed, "host"):
             q.verify({"--fetch"})
@@ -81,6 +82,17 @@ class Quickstart(unittest.TestCase):
         self.assertIn("78 tests", self.output.getvalue())
         for call in self.runner.call_args_list[1:]:
             self.assertFalse(Path(call.args[2]["HOME"]).exists())
+
+    def test_preselected_compiler_replaces_cargo_overrides(self):
+        with patch.dict(os.environ, {"RUSTC": "/wrong", "RUSTC_WRAPPER": "/wrapper",
+                                     "RUSTC_WORKSPACE_WRAPPER": "/another",
+                                     "CARGO_BUILD_RUSTC": "/wrong"}):
+            q.verify(set())
+        env = self.runner.call_args_list[0].args[2]
+        self.assertEqual(env["RUSTC"], "/tools/rustc")
+        self.assertEqual((env["RUSTC_WRAPPER"], env["RUSTC_WORKSPACE_WRAPPER"]), ("", ""))
+        self.assertNotIn("CARGO_BUILD_RUSTC", env)
+        self.assertEqual(self.check.call_args.args[0], env)
 
     def test_opt_in_only(self):
         q.verify({"--tcp-only", "--fetch"})
@@ -118,6 +130,52 @@ class Quickstart(unittest.TestCase):
 
 
 class Processes(unittest.TestCase):
+    def test_late_success_rejected_after_poll(self):
+        with patch.object(q.time, "monotonic", side_effect=[4, 4.1]), \
+                patch.object(q.subprocess, "Popen") as spawn, patch.object(q, "collect", return_value=False):
+            spawn.return_value.poll.return_value = 0
+            spawn.return_value.returncode = 0
+            with self.assertRaises(q.Failed):
+                q.run("fixture", [], {}, 0.02)
+
+    def test_check_reaps_a_probe_that_outlives_its_tool(self):
+        # Try a real misbehaving compiler probe in an independent CLI.
+        # The detached helper inherits no pipe that would delay the result.
+        for interrupt in (False, True):
+            with self.subTest(interrupt=interrupt), tempfile.TemporaryDirectory() as temp:
+                home = Path(temp)
+                fake = home / "cc"
+                fake.write_text(f"""#!{sys.executable}
+import os, subprocess, sys, time
+p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'],
+                     start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+with open({str(home / 'ready')!r}, 'w') as out:
+    out.write(str(p.pid))
+print("probe")
+time.sleep({5 if interrupt else 0})
+""")
+                fake.chmod(0o700)
+                env = dict(os.environ, PATH=temp + ":" + os.environ["PATH"])
+                # No requirement for installed Rust tools or real build here.
+                with subprocess.Popen([sys.executable, "-B", q.ROOT / "proxy/quickstart.py",
+                                       "--check", "--tcp-only"], env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE) as runner:
+                    deadline = time.monotonic() + 10
+                    ready = home / "ready"
+                    while (not ready.exists() or not ready.stat().st_size) and time.monotonic() < deadline:
+                        if runner.poll() is not None:
+                            break
+                        time.sleep(0.02)
+                    self.assertTrue(ready.exists())
+                    if interrupt:
+                        runner.send_signal(signal.SIGINT)
+                    out, err = runner.communicate(timeout=12)
+                self.assertEqual(runner.returncode, 130 if interrupt else 3)
+                self.assertNotIn(b"Host prerequisites OK", out)
+                self.assertNotIn(b"probe", err)
+                self.assertFalse((Path("/proc") / ready.read_text()).exists())
+
     def test_failure_is_redacted(self):
         output = StringIO()
         with redirect_stdout(output), self.assertRaisesRegex(q.Failed, "^fixture$"):
