@@ -2,7 +2,6 @@
 
 import os
 from pathlib import Path
-import resource
 import select
 import socket
 import sys
@@ -17,6 +16,7 @@ try:
     from prepare_client import read_input
     from trial_gate import authorize, consume, load_state
     import trial_origin
+    from trial_result import metrics, publish
     from trial_material import decode, fixture, issue, verify_key
     from trial_state import SetupError, cli, create_state, host_check, local_answers, sha
 except ImportError:
@@ -75,6 +75,8 @@ def serve(path):
     expected, = local_answers("Independently confirmed decision SHA-256")
     root, material = load_state(path)
     decision = authorize(root, material, expected)
+    if "origin.receipt" in os.listdir(root):
+        raise SetupError("receipt-exists")
     private = root / "origin.key"
     identity = private.lstat()
     key = read_input(private, 512)
@@ -89,6 +91,7 @@ def serve(path):
     counts = trial_origin.Counts()
     started = time.monotonic()
     status = "HOLD"
+    stats = None
     try:
         window = consume(root, decision, retire=retire)
         del key
@@ -114,12 +117,15 @@ def serve(path):
         window.remaining()
         if counts != trial_origin.Counts(2, 2, 2, 2):
             raise SetupError("origin-counts")
+        stats = metrics(started)
+        observed = (counts.tcp, counts.tls, counts.requests, counts.writes)
+        publish(root, "origin", decision, material, observed, stats, window)
         status = "OK"
     finally:
-        elapsed = int((time.monotonic() - started) * 1000)
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        elapsed, peak = stats or metrics(started)
         print(f"Origin result={status} tcp={counts.tcp} tls={counts.tls} requests={counts.requests} "
-              f"writes={counts.writes} elapsed_ms={elapsed} peak_kib={peak}", flush=True)
+              f"writes={counts.writes} elapsed_ms={elapsed} peak_kib={peak} "
+              f"handoff_sha256={decision.handoff} decision_sha256={decision.digest}", flush=True)
 
 
 def main(argv):

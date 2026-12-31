@@ -1,7 +1,6 @@
 """Sequential NET-F downloads with an explicit decision, or a separate loopback rehearsal."""
 
 import os
-import resource
 import signal
 import socket
 import threading
@@ -14,6 +13,7 @@ import trial_origin
 from trial_origin import FILE_PATH
 from trial_process import phase, supervision, traced
 from trial_profile import pilot, ports, profile
+from trial_result import metrics, publish
 from trial_state import local_answers, sha
 import trial_trace
 from vps import tls_context
@@ -141,12 +141,12 @@ class Rehearsal:
                 raise
 
 
-def summary(label, status, material, completed, started):
-    elapsed = int((time.monotonic() - started) * 1000)
-    peak = max(resource.getrusage(who).ru_maxrss for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN))
+def summary(label, status, material, completed, stats, decision=None):
+    elapsed, peak = stats
+    binding = f" handoff_sha256={decision.handoff} decision_sha256={decision.digest}" if decision else ""
     print(f"{label} result={status} https={completed.count('https')} socks5={completed.count('socks5')} "
           f"verified_bytes={len(completed) * BODY_SIZE} expected_sha256={material.sha} "
-          f"elapsed_ms={elapsed} peak_kib={peak}", flush=True)
+          f"elapsed_ms={elapsed} peak_kib={peak}{binding}", flush=True)
 
 
 def rehearse():
@@ -160,7 +160,7 @@ def rehearse():
             Rehearsal().run(binary, material, context, completed)
         status = "OK"
     finally:
-        summary("Loopback", status, material, completed, started)
+        summary("Loopback", status, material, completed, metrics(started, children=True))
 
 
 def listener_record(material):
@@ -195,6 +195,7 @@ def run(path):
         started = time.monotonic()
         completed = []
         status = "HOLD"
+        stats = None
         try:
             window = consume(root, decision)
             files["used"] = (decision.digest + "\n").encode("ascii")
@@ -204,6 +205,8 @@ def run(path):
                 require_both(completed)
                 verify()
             window.remaining()
+            stats = metrics(started, children=True)
+            publish(root, "client", decision, material, tuple(completed), stats, window)
             status = "OK"
         finally:
-            summary("Client", status, material, completed, started)
+            summary("Client", status, material, completed, stats or metrics(started, children=True), decision)

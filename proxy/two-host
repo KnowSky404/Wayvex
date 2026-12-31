@@ -8,7 +8,8 @@ esac
 case ${1-} in
     vps) script=vps.py ;;
     client) script=trial_client.py ;;
-    *) echo 'Usage: ./proxy/two-host {vps|client} COMMAND ...' >&2; exit 2 ;;
+    compare) script=trial_result.py ;;
+    *) echo 'Usage: ./proxy/two-host {vps|client|compare} ...' >&2; exit 2 ;;
 esac
 shift
 if ! command -v python3 >/dev/null; then
