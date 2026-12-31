@@ -1,18 +1,24 @@
 """Real clients and one or two pilot instances. No public network or existing user state."""
 
+import ctypes
 import hashlib
 import os
+from pathlib import Path
 import select
+import signal
 import socket
 import ssl
 import subprocess
+import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from auth_loopback import basic
 from https_loopback import issue
-from loopback import Fixture, authority
+from loopback import BINARY, Fixture, authority, listen, receive
 from pilot_client_tools import _check_calls, run_client
 from pilot_dns import NamedFixture
 
@@ -46,6 +52,62 @@ def advertisement(root):
 
 
 class ClientGuards(unittest.TestCase):
+    def test_ignored_child_status_blocks_git_before_launch(self):
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("pilot_client_tools.signal.getsignal", return_value=signal.SIG_IGN),
+              patch("pilot_client_tools.subprocess.Popen") as launch):
+            root = Path(directory)
+            with self.assertRaisesRegex(AssertionError, "client launch failed or timed out"):
+                run_client(root, "git", ("127.0.0.1", 18443), True, b"a:b",
+                           "https://origin.test:443/repo.git", root / "unused", root / "unused")
+            launch.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_failed_git_and_timeout_leave_no_helpers(self):
+        # A separate observer can detect even an already-dead orphan, without
+        # changing the test runner's child handling or relying on PID 1.
+        result = subprocess.run(
+            [sys.executable, "-B", "-W", "error", "-c",
+             "from pilot_clients import ClientGuards; ClientGuards().observe_git()", BINARY],
+            cwd=Path(__file__).parent, capture_output=True, timeout=18)
+        self.assertTrue(result.returncode == 0 and not result.stdout and not result.stderr,
+                        "isolated Git cleanup check failed")
+
+    def observe_git(self):
+        self.assertEqual(ctypes.CDLL(None).prctl(36, 1, 0, 0, 0), 0)  # PR_SET_CHILD_SUBREAPER
+        with tempfile.TemporaryDirectory() as directory, socket.socket() as closed, listen() as stalled:
+            root = Path(directory)
+            closed.bind(("127.0.0.1", 0))
+
+            def query(peer):
+                return run_client(root, "git", peer.getsockname(), True, b"a:b",
+                                  "https://origin.test:443/repo.git", root / "unused", root / "unused")
+
+            sentinel = [sys.executable, "-B", "-c", "import sys; sys.stdin.read(); sys.exit(23)"]
+            with subprocess.Popen(sentinel, stdin=subprocess.PIPE) as other:
+                try:
+                    with (patch("pilot_client_tools._GIT_TIMEOUT", 2),
+                          ThreadPoolExecutor(max_workers=2) as workers):
+                        stuck = workers.submit(query, stalled)
+                        with stalled.accept()[0] as peer:
+                            peer.settimeout(5)
+                            greeting = receive(peer, 2)
+                            self.assertEqual(len(greeting), 2)
+                            self.assertEqual(greeting[0], 5)
+                            self.assertIn(2, receive(peer, greeting[1]))
+                            rejected = workers.submit(query, closed)
+                            self.assertEqual(rejected.result(timeout=5), (128, b""))
+                            with self.assertRaisesRegex(AssertionError, "client launch failed or timed out"):
+                                stuck.result(timeout=5)
+                            self.assertEqual(peer.recv(1), b"")
+                    self.assertIsNone(other.poll())
+                finally:
+                    other.communicate(timeout=3)
+                self.assertEqual(other.returncode, 23)
+            self.assertEqual(list(root.iterdir()), [])
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(-1, os.WNOHANG)
+
     def test_socket_audit_rejects_unknown_or_non_listener_activity(self):
         stream = b"socket(AF_INET, SOCK_STREAM|SOCK_NONBLOCK, IPPROTO_TCP) = 3\n"
         connect = (b'connect(3, {sa_family=AF_INET, sin_port=htons(18443), '
