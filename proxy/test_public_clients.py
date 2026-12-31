@@ -80,8 +80,17 @@ class Managed(unittest.IsolatedAsyncioTestCase):
                 if hold:
                     await reader.read(1)
                 else:
-                    writer.write(reply)
-                    await writer.drain()
+                    # Queue the short HEAD reply together with close_notify.
+                    # Otherwise curl can finish before this Linux fixture
+                    # even sends the second TLS record through the gateway.
+                    sock = writer.get_extra_info("socket")
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
+                    try:
+                        writer.write(reply)
+                        writer.close()
+                    finally:
+                        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+                    await writer.wait_closed()
             except (ConnectionError, EOFError, ssl.SSLError):
                 pass
             finally:
@@ -315,10 +324,33 @@ sys.exit(c.main(sys.argv[1:]))
         for mode in cli.MODES:
             async with self.platform() as peer:
                 code, out, err = await self.command(peer, mode)
-                self.assertEqual(code, 0)
+                self.assertEqual(code, 0, mode)
                 self.assertTrue(not err, "unexpected client diagnostic")
                 self.assertTrue(out.endswith(f"status=200 header_bytes={len(OK)} cleanup=ok\n".encode()))
         self.assertEqual((self.connections, self.requests), (3, 3))
+
+    async def test_gateway_reset_is_fatal_even_after_a_verified_head(self):
+        reader = asyncio.StreamReader()
+        reader.set_exception(ConnectionResetError())
+        with self.assertRaises(ConnectionResetError):
+            await public_gateway._pump(reader, None, None)
+
+        serve = public_gateway.serve_one
+        resets = 0
+
+        async def reset(*args, **kwargs):
+            nonlocal resets
+            await serve(*args, **kwargs)
+            resets += 1
+            raise ConnectionResetError
+
+        with patch.object(public_gateway, "serve_one", reset):
+            for mode in cli.MODES[1:]:
+                async with self.platform() as peer:
+                    report = await self.run_check(peer, mode, fail=True)
+                self.assertEqual((report.stage, report.origin_tls, report.cleanup),
+                                 ("gateway", "verified", "ok"))
+        self.assertEqual((resets, self.connections, self.requests), (2, 2, 2))
 
     async def test_cli_refusal_certificate_and_signal_evidence(self):
         async with self.platform(connect=b"HTTP/1.1 407 Refused\r\n\r\n") as peer:

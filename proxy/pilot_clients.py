@@ -168,6 +168,9 @@ class ClientFixture(NamedFixture):
                 tls.sendall((f"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n"
                              f"Content-Length: {len(content)}\r\nConnection: close\r\n\r\n").encode()
                             + content)
+                # Finish the inner TLS exchange before the gateway sees TCP EOF.
+                # Otherwise the client's alert can race the outer TLS shutdown.
+                tls.unwrap().close()
 
     def allowed(self, tool, query=False):
         process = self.pool.submit(self.client_run, tool)
@@ -177,9 +180,10 @@ class ClientFixture(NamedFixture):
         code, data = process.result(timeout=12)
         self.assertEqual(code, 0)
         if tool == "git":
-            self.assertTrue(data == self.expected)
+            self.assertTrue(data == self.expected, "Git ref mismatch")
         else:
-            self.assertEqual(hashlib.sha256(data).digest(), hashlib.sha256(BODY).digest())
+            self.assertEqual(hashlib.sha256(data).digest(), hashlib.sha256(BODY).digest(),
+                             "download digest mismatch")
         self.quiet()
 
     def rejected(self, curl_exit):
