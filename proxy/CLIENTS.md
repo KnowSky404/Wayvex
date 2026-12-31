@@ -145,3 +145,137 @@ Keep the proxy in the foreground and check its readiness first.
   client files and credentials. Restore a previous verified binary and
   matching files only with all revocations preserved. Keep stopped if
   that cannot be proven. These checks establish CLI behavior only.
+
+## Prepare a private profile offline
+
+Use `prepare_client.py` with a trusted pilot executable from the same
+checkout. Run as the user who will start the proxy. Use Linux, Python
+3.11 or newer, cryptography (tested with 43 and 50) and OpenSSL with TLS 1.3.
+The helper does not start the listener or test an external connection.
+It generates configuration for a single listener and one authorized
+HTTPS gateway. It never reads your curl or Git settings.
+
+### Inputs
+
+From the repository root, create a fresh private directory outside any
+checkout. Use only letters, digits, periods, underscores and hyphens in
+path components. Avoid links and shared writable parents. Use an
+independently trusted location for these files.
+
+```sh
+umask 077
+pilot="$PWD/proxy/target/pilot/debug/wayvex"
+work=$(mktemp -d "$HOME/.wayvex-XXXXXXXX") &&
+mkdir -m 700 "$work/input" "$work/home"
+```
+
+Put the following five single-link regular files in `$work/input`. Each
+must be owned by you and have mode 0400 or 0600. The input directory
+and output parent must be yours with mode 0700. Use trusted ancestors
+owned by the system or your user. Keep the input and output trees free
+of other writers throughout preparation.
+
+| File | Contents |
+| --- | --- |
+| `settings` | ASCII rows as below, LF endings, no comments. |
+| `gateway.auth` | A dedicated Basic pair from the gateway operator in [credential file format](README.md#hop-authentication). |
+| `gateway.der` | One independently verified DER leaf certificate for the gateway, used as a pin. |
+| `root.der` | One authorized DER trust root for the gateway. |
+| `origins.pem` | A trusted PEM CA bundle for the websites, up to 4 MiB. |
+
+Obtain the root and pin via a trusted channel. Confirm their fingerprints
+out of band. A certificate downloaded from an unverified endpoint cannot
+establish the gateway identity. Keep the gateway private key on the
+gateway. Use separate trust anchors for the gateway and websites.
+The tool rejects the gateway root or leaf in the origin CA store, even
+inside a larger bundle, including reuse of their public keys. Supply only
+standard `CERTIFICATE` PEM blocks for independently selected website CAs,
+with whitespace between blocks. Other labels, comments and keys are rejected.
+Only validated certificates are written to the new bundle.
+Keep all these inputs out of Git and logs. Use a private editor
+or a protected file transfer for credentials. Avoid passwords in commands.
+
+For a test gateway on loopback, `settings` could contain
+
+```text
+listen https 127.0.0.1:18443
+upstream https loopback 127.0.0.1:20443 gateway.test
+site origin.test:443
+site second.test:443
+```
+
+For SOCKS5 TCP replace just the first line with
+`listen socks5 127.0.0.1:11080`. The helper uses 127.0.0.1 and a
+non-privileged port. For personal use, supply your independently approved
+gateway scope, numeric peer, TLS identity and 1–32 exact site names
+under the [delegation rules](README.md#delegate-an-exact-list-of-https-sites).
+It is the gateway's responsibility to restrict DNS and final egress.
+P5 still applies to infrastructure qualification.
+
+### Generate, inspect and start
+
+```sh
+profile="$work/profile"
+python3 -B proxy/prepare_client.py "$pilot" "$work/input" "$profile" &&
+"$pilot" pilot-check "$profile/pilot.conf" &&
+"$pilot" pilot-inspect "$profile/pilot.conf"
+```
+
+Stop on any failure. Never start with a pre-existing profile after a
+failed preparation. The output directory must not exist. All files are private. The helper
+makes a fresh random application credential and a deny-by-default policy.
+For HTTPS it also creates a separate listener CA and a leaf for 127.0.0.1
+valid for about seven days. It retains only the public CA certificate.
+The gateway credential is copied into a separate private file, never
+into `curl.conf` or `git.conf`. Keep the directory in place because the
+client settings include absolute paths. The helper checks the files with
+both offline pilot commands. Compare the protocol, number of sites and
+allowed count to your intent. A valid file does not guarantee that the
+remote will present the correct certificate.
+
+Start the service in the foreground in one terminal and wait for
+`proxy ready`. Confirm ownership of the process and port.
+
+```sh
+"$pilot" pilot-serve "$profile/pilot.conf"
+```
+
+For a separate terminal, set `work` to the same private directory and
+set `profile="$work/profile"`. Use the same synthetic sites above only
+with your own running test fixtures. These commands do not install the
+proxy system-wide. Restrict client egress to the listener independently,
+and Wayvex to the authorized gateway. An empty or missing config can
+otherwise allow a direct connection. Keep the checked files unchanged
+while running the following block.
+
+```sh
+(
+  set -eu
+  profile="$work/profile"
+  cd "$work/home"
+  test -s "$profile/git.conf"
+  test -s "$profile/curl.conf"
+  grep -Eq '^proxy = "(https|socks5h)://127\.0\.0\.1:[0-9]+"$' "$profile/curl.conf"
+  env -i HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+    git config --file "$profile/git.conf" --get http.proxy \
+    '^(https|socks5h)://[0-9a-f]{32}:[0-9a-f]{64}@127\.0\.0\.1:[0-9]+$' >/dev/null
+  env -i HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+    curl -q --config "$profile/curl.conf" --head https://origin.test/file \
+    --output /dev/null --write-out '%{response_code}\n'
+  env -i HOME="$PWD" XDG_CONFIG_HOME="$PWD" PATH=/usr/local/bin:/usr/bin:/bin \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$profile/git.conf" \
+    GIT_CEILING_DIRECTORIES="$work" GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+    git -c protocol.version=0 ls-remote --quiet --exit-code --refs \
+    https://origin.test/repo.git refs/heads/main
+)
+```
+
+Stop all clients before stopping Wayvex. To rotate, generate a new
+directory and pair. Reapply any policy denials before starting. The helper
+grants all named sites in the input, so remove revoked names there too.
+Verify the new status before switching clients. Remove old profiles and
+revoke old credentials after shutdown. For a rejected command, check
+the input names, permissions, certificate format and build without
+turning on tracing. A forced kill or system failure can leave partial
+files. Treat these as secrets and discard incomplete profiles before
+trying a fresh directory. See [recovery](#diagnose-and-recover).
