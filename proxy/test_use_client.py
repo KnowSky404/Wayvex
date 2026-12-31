@@ -12,8 +12,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from git_origin import GitOrigin
 from loopback import BINARY, listen
@@ -30,6 +31,31 @@ BODY = b"Private synthetic contents.\x00\n" * 8192
 def response(body=BODY, status=b"200 OK", extra=b""):
     return (b"HTTP/1.1 " + status + b"\r\nConnection: close\r\n" + extra
             + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+
+
+def send_rejected_download(tls, packet):
+    # curl can abort as soon as it sees a bad length. Queue close_notify
+    # with the short reply so a late write cannot race the client exit.
+    timeout = tls.gettimeout()
+    tls.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
+    try:
+        tls.sendall(packet)
+        tls.setblocking(False)
+        try:
+            raw = tls.unwrap()
+        except ssl.SSLWantReadError:
+            raw = None
+        except ssl.SSLEOFError:
+            return
+    finally:
+        tls.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+        tls.settimeout(timeout)
+    if raw is None:
+        try:
+            raw = tls.unwrap()
+        except ssl.SSLEOFError:
+            return
+    raw.close()
 
 
 def request(tls):
@@ -52,6 +78,336 @@ def request(tls):
             raise AssertionError("short application request")
         body += part
     return head + b"\r\n\r\n" + body
+
+
+class DownloadClose(unittest.TestCase):
+    def test_waits_for_peer_with_original_timeout(self):
+        tls, raw = Mock(), Mock()
+        tls.gettimeout.return_value = 5
+        tls.unwrap.side_effect = [ssl.SSLWantReadError(), raw]
+        send_rejected_download(tls, b"short")
+        tls.sendall.assert_called_once_with(b"short")
+        tls.setsockopt.assert_called_with(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+        tls.settimeout.assert_called_once_with(5)
+        raw.close.assert_called_once_with()
+
+    def test_only_unwrap_eof_is_expected(self):
+        for error in (ssl.SSLEOFError, BrokenPipeError, ConnectionResetError):
+            tls = Mock()
+            tls.sendall.side_effect = error
+            with self.assertRaises(error):
+                send_rejected_download(tls, b"short")
+            tls.unwrap.assert_not_called()
+        for error in (ssl.SSLWantWriteError, BrokenPipeError, ConnectionResetError, TimeoutError):
+            for steps in ([error], [ssl.SSLWantReadError, error]):
+                tls = Mock()
+                tls.unwrap.side_effect = steps
+                with self.assertRaises(error):
+                    send_rejected_download(tls, b"short")
+                tls.setsockopt.assert_called_with(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+
+
+class OutputChecks(unittest.TestCase):
+    def setUp(self):
+        self.parent = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.parent / "private"
+        self.root.mkdir(mode=0o700)
+        self.item = self.root / "entry"
+        self.outside = self.parent / "outside"
+        self.outside.write_bytes(b"unchanged")
+
+    def size(self, running):
+        return use_client.directory_size(self.root, git_running=running)
+
+    def test_git_probe_must_actually_disappear(self):
+        other = self.root / "kept"
+        other.write_bytes(b"kept")
+        real = os.lstat
+        for kind in ("link", "unlinked", "renamed"):
+            if kind == "link":
+                self.item.symlink_to(self.outside)
+            else:
+                self.item.write_bytes(b"temporary")
+            seen = []
+
+            def snapshot(name, *, dir_fd=None):
+                if name == self.item.name and not seen:
+                    seen.append(kind)
+                    if kind == "link":
+                        info = real(name, dir_fd=dir_fd)
+                        self.item.unlink()
+                        return info
+                    if kind == "unlinked":
+                        with self.item.open("rb") as handle:
+                            self.item.unlink()
+                            return os.fstat(handle.fileno())
+                    self.item.rename(self.parent / "moved")
+                return real(name, dir_fd=dir_fd)
+
+            with patch.object(os, "lstat", side_effect=snapshot):
+                self.assertEqual(self.size(True), 4)
+            self.assertEqual(seen, [kind])
+            self.assertEqual(self.size(False), 4)
+        self.assertEqual(self.outside.read_bytes(), b"unchanged")
+
+    def test_replaced_probe_and_disappearing_final_entry_are_rejected(self):
+        real = os.lstat
+        for running in (True, False):
+            self.item.symlink_to(self.outside)
+            seen = []
+
+            def replace(name, *, dir_fd=None):
+                info = real(name, dir_fd=dir_fd)
+                if name == self.item.name and not seen:
+                    self.item.unlink()
+                    seen.append(True)
+                    if running:
+                        self.item.write_bytes(b"replacement")
+                return info
+
+            with patch.object(os, "lstat", side_effect=replace):
+                with self.assertRaisesRegex(use_client.Rejected, "^output$"):
+                    self.size(running)
+            self.assertTrue(seen)
+            if running:
+                self.item.unlink()
+
+    def test_pack_install_recounts_the_new_listing_exactly_once(self):
+        folder = self.root / "partial/.git/objects/pack"
+        folder.mkdir(parents=True)
+        temporary = folder / "tmp_pack_abcdef"
+        final = folder / ("pack-" + "a" * 40 + ".pack")
+        real = os.lstat
+        for first, second in ((temporary, final), (final, temporary)):
+            for budget in (5, 4):
+                first.write_bytes(b"bytes")
+                seen = False
+
+                def installing(name, *, dir_fd=None):
+                    nonlocal seen
+                    if name == first.name and not seen:
+                        seen = True
+                        second.hardlink_to(first)
+                    return real(name, dir_fd=dir_fd)
+
+                with (patch.object(os, "lstat", side_effect=installing),
+                      patch.object(use_client.time, "sleep", side_effect=lambda _: temporary.unlink()) as wait,
+                      patch.object(use_client, "LIMIT", budget)):
+                    if budget == 5:
+                        self.assertEqual(self.size(True), 5)
+                    else:
+                        with self.assertRaisesRegex(use_client.Rejected, "^size$"):
+                            self.size(True)
+                wait.assert_called_once()
+                self.assertEqual(self.size(False), 5)
+                final.unlink()
+
+    def test_pack_recount_handles_vanishing_locks_only_while_git_runs(self):
+        folder = self.root / "partial/.git/objects/pack"
+        folder.mkdir(parents=True)
+        temporary = folder / "tmp_pack_abcdef"
+        final = folder / ("pack-" + "d" * 40 + ".pack")
+        lock = self.root / "partial/.git/config.lock"
+        temporary.write_bytes(b"bytes")
+        final.hardlink_to(temporary)
+        real = os.lstat
+
+        def install(_):
+            temporary.unlink()
+            lock.touch()
+
+        def release(name, *, dir_fd=None):
+            if name == lock.name:
+                lock.unlink()
+            return real(name, dir_fd=dir_fd)
+
+        with patch.object(os, "lstat", side_effect=release):
+            with patch.object(use_client.time, "sleep", side_effect=install) as wait:
+                self.assertEqual(self.size(True), 5)
+            wait.assert_called_once_with(0.02)
+            self.assertFalse(lock.exists())
+            lock.touch()
+            with self.assertRaises(FileNotFoundError):
+                self.size(False)
+        self.assertEqual(self.size(False), 5)
+
+    def test_pack_recount_cannot_wait_again_or_accept_another_link(self):
+        folder = self.root / "partial/.git/objects/pack"
+        folder.mkdir(parents=True)
+        temporary = folder / "tmp_idx_abcdef"
+        final = folder / ("pack-" + "d" * 40 + ".idx")
+        temporary.write_bytes(b"bytes")
+        final.hardlink_to(temporary)
+
+        def install(_):
+            temporary.unlink()
+            (folder / "tmp_rev_abcdef").hardlink_to(self.outside)
+
+        with patch.object(use_client.time, "sleep", side_effect=install) as wait:
+            with self.assertRaisesRegex(use_client.Rejected, "^output$"):
+                self.size(True)
+        wait.assert_called_once_with(0.02)
+        self.assertEqual(self.outside.read_bytes(), b"unchanged")
+
+    def test_pack_link_must_resolve_to_the_same_file_or_disappear(self):
+        folder = self.root / "partial/.git/objects/pack"
+        folder.mkdir(parents=True)
+        final = folder / ("pack-" + "b" * 64 + ".idx")
+        for path in (self.root / final.name, folder / "unrelated", final):
+            path.hardlink_to(self.outside)
+            for running in (False, True):
+                with patch.object(use_client.time, "sleep") as wait:
+                    with self.assertRaisesRegex(use_client.Rejected, "^output$"):
+                        self.size(running)
+                self.assertEqual(wait.called, running and path == final)
+            path.unlink()
+
+        def replace(_):
+            final.unlink()
+            final.write_bytes(b"replacement")
+
+        final.hardlink_to(self.outside)
+        with patch.object(use_client.time, "sleep", side_effect=replace):
+            with self.assertRaisesRegex(use_client.Rejected, "^output$"):
+                self.size(True)
+        self.assertEqual(self.outside.read_bytes(), b"unchanged")
+
+    def test_only_active_git_counts_regular_replacements_of_unlinked_files(self):
+        real = os.lstat
+        for running, mode, error in ((True, "regular", None), (True, "large", "size"),
+                                     (False, "regular", "output"), (True, "link", "output"),
+                                     (True, "hardlink", "output"), (True, "fifo", "output")):
+            self.item.write_bytes(b"old")
+            seen = False
+
+            def snapshot(name, *, dir_fd=None):
+                nonlocal seen
+                if name != self.item.name or seen:
+                    return real(name, dir_fd=dir_fd)
+                seen = True
+                with self.item.open("rb") as old:
+                    self.item.unlink()
+                    if mode == "link":
+                        self.item.symlink_to(self.outside)
+                    elif mode == "hardlink":
+                        self.item.hardlink_to(self.outside)
+                    elif mode == "fifo":
+                        os.mkfifo(self.item)
+                    else:
+                        self.item.write_bytes(b"newer" if mode == "regular" else b"too large")
+                    return os.fstat(old.fileno())
+
+            with patch.object(os, "lstat", side_effect=snapshot), patch.object(use_client, "LIMIT", 5):
+                if error:
+                    with self.assertRaisesRegex(use_client.Rejected, f"^{error}$"):
+                        self.size(running)
+                else:
+                    self.assertEqual(self.size(running), 5)
+            self.assertTrue(seen)
+            self.item.unlink()
+        self.assertEqual(self.outside.read_bytes(), b"unchanged")
+
+    def test_one_wait_per_scan_with_deadline_and_cancellation(self):
+        self.item.symlink_to(self.outside)
+        another = self.root / "another"
+        another.symlink_to(self.outside)
+        real = os.lstat
+
+        def transient(name, *, dir_fd=None):
+            info = real(name, dir_fd=dir_fd)
+            os.unlink(name, dir_fd=dir_fd)
+            return info
+
+        with (patch.object(use_client.time, "sleep") as wait,
+              patch.object(os, "lstat", side_effect=transient)):
+            self.assertEqual(self.size(True), 0)
+        wait.assert_called_once_with(0.02)
+        self.item.symlink_to(self.outside)
+        with (patch.object(use_client.time, "monotonic", return_value=0),
+              patch.object(use_client.time, "sleep", side_effect=use_client.cancel) as wait,
+              patch.object(use_client, "cancelled", False)):
+            with self.assertRaisesRegex(use_client.Rejected, "^interrupted$"):
+                use_client.directory_size(self.root, git_running=True, deadline=0.005)
+        wait.assert_called_once_with(0.005)
+
+    def test_cancellation_deadline_and_listener_exit_interrupt_checks(self):
+        for running in (True, False):
+            with self.assertRaisesRegex(use_client.Rejected, "^deadline$"):
+                use_client.directory_size(self.root, git_running=running, deadline=0)
+            with patch.object(use_client, "cancelled", True):
+                with self.assertRaisesRegex(use_client.Rejected, "^interrupted$"):
+                    self.size(running)
+            with self.assertRaisesRegex(use_client.Rejected, "^listener$"):
+                use_client.directory_size(self.root, git_running=running, proxy=Mock())
+
+    def test_only_running_git_gets_temporary_entry_handling(self):
+        original = select.select
+        for args, git in (([*use_client.GIT, "--version"], True), (["curl", "-q", "--version"], False)):
+            def poll(*params):
+                # Force one progress check even if --version already exited.
+                return ([], [], []) if not scan.called else original(*params)
+
+            with patch.object(use_client, "directory_size", wraps=use_client.directory_size) as scan:
+                with patch.object(select, "select", side_effect=poll):
+                    use_client.execute(args, self.parent, time.monotonic() + 5, output=self.root)
+                phases = [call.kwargs.get("git_running", False) for call in scan.call_args_list]
+                self.assertGreaterEqual(len(phases), 2)
+                self.assertEqual(phases, [git] * (len(phases) - 1) + [False])
+
+    def test_reject_live_and_dangling_links_hardlinks_and_fifo(self):
+        for create in (lambda: self.item.symlink_to(self.outside),
+                       lambda: self.item.symlink_to("absent"),
+                       lambda: self.item.hardlink_to(self.outside),
+                       lambda: os.mkfifo(self.item)):
+            create()
+            for running in (True, False):
+                with self.assertRaisesRegex(use_client.Rejected, "^output$"):
+                    self.size(running)
+            self.item.unlink()
+        self.assertEqual(self.outside.read_bytes(), b"unchanged")
+
+    def test_entry_and_byte_budgets_apply_at_both_stages(self):
+        self.item.mkdir()
+        (self.item / "one").write_bytes(b"1234")
+        (self.root / "two").write_bytes(b"56")
+        for running in (True, False):
+            with patch.object(use_client, "LIMIT", 6):
+                self.assertEqual(self.size(running), 6)
+            with patch.object(use_client, "LIMIT", 5):
+                with self.assertRaisesRegex(use_client.Rejected, "^size$"):
+                    self.size(running)
+        for index in range(4093):
+            (self.item / str(index)).touch()
+        for running in (True, False):
+            self.assertEqual(self.size(running), 6)
+        (self.item / "extra").touch()
+        for running in (True, False):
+            with self.assertRaisesRegex(use_client.Rejected, "^size$"):
+                self.size(running)
+
+    def test_directory_replaced_by_link_is_never_opened(self):
+        target = self.parent / "target"
+        target.mkdir()
+        original = os.open
+        for running in (True, False):
+            self.item.mkdir()
+            swapped = False
+
+            def replace(name, flags, *args, **kwargs):
+                nonlocal swapped
+                if Path(os.fsdecode(name)).name == self.item.name and not swapped:
+                    self.item.rmdir()
+                    self.item.symlink_to(target, target_is_directory=True)
+                    swapped = True
+                    self.assertTrue(flags & os.O_NOFOLLOW)
+                    self.assertTrue(flags & os.O_DIRECTORY)
+                return original(name, flags, *args, **kwargs)
+
+            with patch.object(os, "open", side_effect=replace):
+                with self.assertRaises((OSError, use_client.Rejected)):
+                    self.size(running)
+            self.assertTrue(swapped)
+            self.item.unlink()
 
 
 class Tasks(PreparedFixture):
@@ -120,7 +476,7 @@ class Tasks(PreparedFixture):
                     clients += _check_calls(trace, self.listen[1])
             return result, clients, gateways
 
-    def task(self, action, reply=None, *, expected=0, url=None, change="", untrusted=False, keep=False):
+    def task(self, action, reply=None, *, expected=0, stage=None, url=None, change="", untrusted=False, keep=False):
         self.reservation.close()
         future = self.pool.submit(self.invoke_task, action, url, change=change)
         count = 0
@@ -147,15 +503,15 @@ class Tasks(PreparedFixture):
                             self.assertTrue(data.startswith(method + b" /file HTTP/1.1\r\n"))
                             self.assertTrue(b"\r\nHost: origin.test\r\n" in data, "wrong origin Host")
                             packet = reply
-                        tls.sendall(packet)
-                        try:
+                        if action == "download" and expected == 3:
+                            send_rejected_download(tls, packet)
+                        else:
+                            tls.sendall(packet)
                             tls.unwrap().close()
-                        except ssl.SSLEOFError:
-                            # curl can abort a truncated or oversized download.
-                            if action != "download" or expected != 3:
-                                raise
         result, clients, gateways = future.result()
         data = self.completed(result, expected, keep=keep)
+        if stage is not None:
+            self.assertTrue(result.stderr == f"task rejected stage={stage}\n".encode(), "wrong rejection stage")
         self.assertEqual((clients, gateways), (count, count))
         if reply is not None:
             if action == "clone" and callable(reply):
@@ -260,20 +616,20 @@ class Tasks(PreparedFixture):
         self.task("clone", b"", expected=3, untrusted=True)
 
     def test_refuse_partial_ambiguous_and_oversized_downloads(self):
-        for packet in (
-                response(b"short", status=b"206 Partial Content"),
-                response(b"short", extra=b"Content-Range: bytes 0-4/30\r\n"),
-                response(b"short")[:-1],
-                response(b"short", extra=b"Content-Length: 5\r\n"),
-                b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nshort",
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nshort\r\n0\r\n\r\n",
-                response(b"", status=b"302 Found", extra=b"Location: https://second.test/\r\n"),
-                b"HTTP/1.1 100 Continue\r\n\r\n" + response(b"short"),
-                b"HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\n"):
-            self.task("download", packet, expected=3)
-        self.task("download", response(b"z" * 8000), expected=3, change="u.LIMIT = 4096")
+        for stage, packet in (
+                ("status", response(b"short", status=b"206 Partial Content")),
+                ("length", response(b"short", extra=b"Content-Range: bytes 0-4/30\r\n")),
+                ("client", response(b"short")[:-1]),
+                ("length", response(b"short", extra=b"Content-Length: 5\r\n")),
+                ("length", b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nshort"),
+                ("length", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nshort\r\n0\r\n\r\n"),
+                ("status", response(b"", status=b"302 Found", extra=b"Location: https://second.test/\r\n")),
+                ("status", b"HTTP/1.1 100 Continue\r\n\r\n" + response(b"short")),
+                ("client", b"HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\n")):
+            self.task("download", packet, expected=3, stage=stage)
+        self.task("download", response(b"z" * 8000), expected=3, stage="client", change="u.LIMIT = 4096")
         self.task("head", response(b"", status=b"302 Found",
-                                   extra=b"Location: https://origin.test/new\r\n"), expected=3)
+                                   extra=b"Location: https://origin.test/new\r\n"), expected=3, stage="status")
 
     def test_empty_remote_or_missing_head_is_not_a_clone(self):
         advertisement = b"001e# service=git-upload-pack\n00000000"
@@ -327,6 +683,35 @@ u.restrict = damaged
                         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n"):
             with self.assertRaises(use_client.Rejected):
                 use_client.response(headers, False)
+
+    def test_unsafe_clone_is_removed_before_verification_and_publication(self):
+        origin = GitOrigin(self.root)
+        sentinel = self.root / "sentinel"
+        sentinel.write_bytes(b"unchanged")
+        before_checks = """
+original_scan = u.directory_size
+def inject(output, **kwargs):
+    if not kwargs.get("git_running", False):
+        (output / "partial/.git/unexpected").symlink_to(output.parent / "sentinel")
+    return original_scan(output, **kwargs)
+def unexpected(*args):
+    raise AssertionError("unsafe output reached Git verification")
+u.directory_size = inject
+u.verified_clone = unexpected
+"""
+        after_checks = """
+verify = u.verified_clone
+def inject(output, *args):
+    result = verify(output, *args)
+    (output / "partial/.git/unexpected").symlink_to(output.parent / "sentinel")
+    return result
+u.verified_clone = inject
+"""
+        for change in (before_checks, after_checks):
+            previous = origin.posts
+            self.task("clone", origin.reply, expected=3, stage="output", change=change)
+            self.assertGreater(origin.posts, previous)
+            self.assertEqual(sentinel.read_bytes(), b"unchanged")
 
     def test_clone_size_limit(self):
         origin = GitOrigin(self.root)
