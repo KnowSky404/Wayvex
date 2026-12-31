@@ -384,7 +384,7 @@ the test client's explicit proxy setting and use the default offline build.
 ## Experimental TCP pilot
 
 The opt-in [controlled TCP pilot](../docs/specs/network-pilot.md) adds
-an authenticated HTTPS listener restricted to one TCP destination. The
+an authenticated local listener restricted to one TCP destination. The
 ordinary build and `proxy 1` files remain loopback-only. Build separately
 from the repository root using the same prefetched dependencies.
 
@@ -538,6 +538,31 @@ acknowledged generation after rotating credentials. On failure, isolate
 egress on both hosts and shut down as described above. No retry or Direct
 fallback is available.
 
+### Use SOCKS5 for TCP on this machine
+
+In `pilot 2` and `pilot 3` only, replace the entire HTTPS listener line
+with the following line for an authenticated [SOCKS5 TCP listener](../docs/specs/pilot-routing.md).
+
+```text
+listen socks5 127.0.0.1:11080 auth rfc1929 client.txt
+```
+
+Use a separate, fresh username and password in a protected credential
+file. RFC 1929 transmits them in cleartext and cannot authenticate the
+listener. Use a trusted private machine, verify the listener before
+connecting and stop clients before releasing the port. Never publish
+this port. The remote gateway in `pilot 3` still requires HTTPS and
+different credentials.
+
+With a DNS row, select `socks5h://127.0.0.1:11080` in curl so the name
+reaches Wayvex. Local resolution by the application changes the request
+to an unauthorized IP. With this listener either format can omit the DNS
+row for a numeric client request. Check for `protocol=socks5` and the
+intended decision before use. Verify the origin's certificate in the
+application. Only authenticated TCP CONNECT is supported. A rejected
+method returns 0xff, a policy failure returns REP 2, and BIND and UDP
+ASSOCIATE return REP 7. Switching listener protocols requires a restart.
+
 ### Pilot verification
 
 After building both executables, exercise the CLI on owned loopback
@@ -548,6 +573,7 @@ python3 -B proxy/pilot_check.py "$pilot" proxy/target/debug/wayvex -f
 python3 -B proxy/pilot_origin.py "$pilot" -f
 python3 -B proxy/pilot_dns.py "$pilot" -f
 python3 -B proxy/pilot_upstream.py "$pilot" -f
+python3 -B proxy/pilot_socks.py "$pilot" -f
 WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
 
