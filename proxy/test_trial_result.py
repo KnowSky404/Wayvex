@@ -95,6 +95,44 @@ class Publication(unittest.TestCase):
             self.publish()
         self.assertEqual(self.client.read_bytes(), b"preserve")
 
+    def close_fault(self, action, failure):
+        create, close = result.exclusive, os.close
+        tracked = []
+
+        def remember(path, data, entries):
+            create(path, data, entries)
+            tracked.append(entries[path])
+
+        def inject(fd):
+            close(fd)
+            if tracked == [fd]:
+                tracked.clear()
+                action()
+
+        with (patch.object(result, "exclusive", remember), patch.object(os, "close", inject),
+              self.assertRaises(failure)):
+            self.publish()
+        self.assertEqual(tracked, [])
+
+    def test_interruption_at_final_close_removes_only_this_receipt(self):
+        self.close_fault(lambda: os.kill(os.getpid(), signal.SIGINT), KeyboardInterrupt)
+        self.used()
+
+    def test_cutoff_at_final_close_prevents_success(self):
+        def expire():
+            self.clock.return_value = START + 300
+
+        self.close_fault(expire, SetupError)
+        self.used()
+
+    def test_replacement_after_final_close_survives(self):
+        def replace():
+            self.client.unlink()
+            self.client.write_bytes(b"preserve replacement")
+
+        self.close_fault(replace, SetupError)
+        self.assertEqual(self.client.read_bytes(), b"preserve replacement")
+
     def test_stop_or_expiry_during_publication(self):
         def expire(_):
             self.clock.return_value = START + 300

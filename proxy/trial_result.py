@@ -54,28 +54,43 @@ def publish(root, role, decision, material, counts, stats, window):
             raise SetupError("receipt-state")
         window.remaining()
 
+    def stamp(info):
+        # After close a different file could inherit the same inode number.
+        return (info.st_dev, info.st_ino, info.st_size, info.st_nlink, info.st_mode,
+                info.st_mtime_ns, info.st_ctime_ns)
+
+    def owned():
+        try:
+            return (identity is not None and os.path.samestat(root.lstat(), directory)
+                    and stamp(path.lstat()) == identity)
+        except FileNotFoundError:
+            return False
+
     check()
     created = {}
+    identity = None
     try:
-        exclusive(path, data, created)
-        sync_directory(root)
+        try:
+            exclusive(path, data, created)
+            sync_directory(root)
+        finally:
+            if path in created:
+                # Deliver pending interrupts inside the rollback boundary.
+                with deferred_stop():
+                    try:
+                        identity = stamp(os.fstat(created[path]))
+                    finally:
+                        os.close(created[path])
         check()
-        if (not os.path.samestat(path.lstat(), os.fstat(created[path]))
-                or read_input(path, receipt.LIMIT) != data):
+        if (not owned() or read_input(path, receipt.LIMIT) != data or not owned()):
             raise SetupError("receipt-state")
         window.remaining()
     except BaseException:
         with deferred_stop():
-            # Never remove another file or change the consumption record.
-            if (path in created and os.path.samestat(root.lstat(), directory)
-                    and os.path.samestat(path.lstat(), os.fstat(created[path]))):
+            if owned():
                 path.unlink()
                 sync_directory(root)
         raise
-    finally:
-        with deferred_stop():
-            for fd in created.values():
-                os.close(fd)
 
 
 def protected(path):
