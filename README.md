@@ -57,6 +57,7 @@ The separate [TCP pilot](docs/specs/network-pilot.md) requires an opt-in
 build. See the [routing rules](docs/specs/pilot-routing.md) for explicit
 DNS, one HTTPS upstream and authenticated HTTPS or SOCKS5 TCP listeners.
 The [curl and Git tests](proxy/CLIENTS.md) use owned loopback fixtures.
+See the [中文快速上手指南](proxy/CLIENTS.zh-CN.md) for local setup and examples.
 
 The [personal client profile](proxy/README.md#delegate-an-exact-list-of-https-sites)
 lets users configure individual applications to reach approved HTTPS

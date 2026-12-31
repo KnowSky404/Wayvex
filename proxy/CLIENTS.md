@@ -1,5 +1,7 @@
 # curl and Git with Wayvex
 
+[中文版快速上手指南](CLIENTS.zh-CN.md)
+
 Use [the separate pilot build](README.md#experimental-tcp-pilot) on a trusted,
 single-user Linux machine. This guide uses an owned, isolated HTTPS origin
 at `origin.test:19443`, an explicit local resolver and the matching
