@@ -70,6 +70,12 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   extends the managed manual curl check to both listeners after its gates.
   Keep all automated checks offline or on owned loopback. No new protocols,
   unapproved credentials, system proxy changes, release or deployment.
+- After independent code and security review and merge of the
+  [two-host contract](docs/specs/two-host.md), implement F1 then F2 in the
+  opt-in workspace. Only the dedicated, non-forwarding HTTPS origin may
+  listen off loopback at the one approved P5 endpoint. Keep the proxy
+  loopback-only, all development tests offline or on owned loopback and
+  all live trials on hold pending the separate P5 and F0 decisions.
 - Use the pinned Rust toolchain. Run `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets --frozen -- -D warnings`,
   `cargo test --workspace --frozen` and `cargo build --workspace --frozen`.

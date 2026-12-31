@@ -145,6 +145,11 @@ Its E1–E5 requirements supersede P2–P3 numeric forwarding for `pilot 4`
 only. P5 remains required for operator infrastructure trials. S4 has its
 own manual request budget.
 
+The [two-host helpers](two-host.md) are scoped to the manual P5 trial.
+Only the dedicated static HTTPS origin can bind the approved address.
+Use one direct transfer per listener and compare both host summaries.
+Keep independent host controls and the P5 go decision for each stage.
+
 ## Subsequent work
 
 In order, review explicit DNS with final address checks, one authenticated

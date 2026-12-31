@@ -51,6 +51,9 @@ The [S4 manual check](specs/public-check.md#check-both-real-curl-paths-manually)
 is restricted to a fixed managed path. The [recorded trial](https://github.com/KnowSky404/Wayvex/pull/167)
 completed a verified HTTPS HEAD through each listener with real curl.
 It cannot confirm direct egress or a particular VPS exit.
+The [two-host contract](specs/two-host.md) prioritizes a direct HTTPS
+download through each local listener. Verify a remote exit separately
+with an independent destination.
 Keep operator infrastructure trials on hold
 pending a separate [P5 decision](specs/network-pilot.md#p5--evidence-go-decision-and-rollback)
 for each stage, private first. Continue to prioritize HTTPS and SOCKS5 TCP
