@@ -32,6 +32,15 @@ clients check the SHA-256 digest or exact advertised ref and object ID.
 The tests also exercise a numeric control, wrong trust roots, unavailability,
 same-port recovery and confirmed policy withdrawal and restoration.
 
+For a longer, optional loopback check, run
+`python3 -B -W error proxy/pilot_repeat.py "$pilot" -f` from the same shell.
+Allow about 12 minutes. Require two passing tests. Each keeps one pilot 4
+listener running for 100 curl downloads and 100 Git ref queries through
+an isolated HTTPS gateway. It also checks recovery after a quiet interval,
+five policy withdrawals, invalid replacements and restoration. Denied
+clients must produce no gateway dial. The results cover repeated short
+requests on loopback only.
+
 ## Connect to your own loopback fixture
 
 In a private directory outside any repository, set `umask 077`. Keep the

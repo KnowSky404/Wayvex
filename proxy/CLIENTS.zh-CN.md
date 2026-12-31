@@ -41,6 +41,13 @@ python3 -B -W error proxy/test_use_client.py "$pilot" -f
 测试会启动临时回环服务，生成独立证书和合成仓库，实际调用 curl 和 Git，
 再核对传输内容、连接目的地和清理结果。它不会验证你的远端网络。
 
+如需验证持续使用，在同一终端运行可选命令
+`python3 -B -W error proxy/pilot_repeat.py "$pilot" -f`。
+预计约 12 分钟，应有两项测试通过。每种入口各保持一个 `pilot 4` 进程运行，
+通过隔离的 HTTPS 上游完成 100 次 curl 下载和 100 次 Git 引用查询。
+测试还会检查空闲后恢复、五轮撤权、错误配置被拒绝和重新授权。
+拒绝期间不得连接上游。结果只覆盖本机多次短请求，无法证明单次长连接或远端网络的稳定性。
+
 [受管公网检查记录](https://github.com/KnowSky404/Wayvex/pull/167)中的基线、
 HTTPS 入口和 SOCKS5h 入口各执行了一次 HTTPS HEAD，三次都返回 200。
 这只能证明当时的指定受管路径可用，无法证明自有 VPS 出口或长期稳定性。
