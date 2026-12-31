@@ -57,7 +57,7 @@ def status(head):
     return int(match[1])
 
 
-async def head(reader, writer, trust):
+async def head(reader, writer, trust, *, deadline=None):
     # Decode only bytes authenticated by the inner TLS connection. A
     # plaintext response buffered after CONNECT cannot become a result.
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
@@ -69,6 +69,7 @@ async def head(reader, writer, trust):
                 value = operation()
             except ssl.SSLWantReadError:
                 if outgoing.pending:
+                    managed_check.check_deadline(deadline)
                     writer.write(outgoing.read())
                     await writer.drain()
                 data = await reader.read(16384)
@@ -77,11 +78,14 @@ async def head(reader, writer, trust):
                 incoming.write(data)
             else:
                 if outgoing.pending:
+                    managed_check.check_deadline(deadline)
                     writer.write(outgoing.read())
                     await writer.drain()
                 return value
 
+    managed_check.check_deadline(deadline)
     await step(tls.do_handshake)
+    managed_check.check_deadline(deadline)
     if await step(lambda: tls.write(REQUEST)) != len(REQUEST):
         raise ConnectionError
     result = bytearray()

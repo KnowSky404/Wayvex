@@ -116,3 +116,70 @@ check exits nonzero. Stop and inspect the reported stage. Do not retry
 on that build. The credential and listener certificate are ephemeral.
 The test adapter connects to the platform, so Wayvex itself needs only
 the one loopback grant. No general-purpose forwarding service remains.
+
+## Check both real curl paths manually
+
+The separate [S4 qualification](daily-client.md#s4--real-managed-client-check)
+requires a prior successful S1–S3 trial on its own build. Use the
+independently reviewed and merged S4 tool with a fresh verified pilot
+build, a trusted managed environment, Python 3.11+, cryptography, TLS 1.3,
+Linux pidfds, child subreaping, `/usr/bin/curl` with HTTPS proxy and
+SOCKS5h support and `/usr/bin/strace` with `--kill-on-exit`. Run the full
+isolated checks on the exact build including the long test. Keep the same
+binaries, source, Python interpreter, platform and trust across all actions.
+Confirm the host-supplied HTTP proxy for HTTPS is authorized and needs no
+credentials. Never replace it with a third-party proxy.
+
+These steps are local. The test suite uses only synthetic TLS and an
+owned fake platform. The digest action selects the explicitly installed
+`/etc/ssl/certs/ca-certificates.crt` and the managed interpreter's
+preloaded platform roots. Check that both are trusted. The tool orders
+the DER certificates and serializes them as one PEM bundle. It checks
+the chosen digest before an attempt, checks the loaded baseline trust
+set and requires the same bytes in the curl profile.
+
+```sh
+pilot=proxy/target/pilot/debug/wayvex
+python3 -B -W error proxy/test_public_clients.py "$pilot" -f
+trust=$(python3 -B proxy/public_clients.py "$pilot" --platform-ca-sha256)
+```
+
+Record the attempt count for this build externally. The commands are
+separate manual actions and keep no persistent state. Never use the
+S1–S3 live commands above on this build. Make only these three
+requests in the order shown. After each, require exit 0, one attempt,
+verified origin TLS, managed CONNECT 200, a complete final 2xx HEAD,
+successful cleanup and matching tool digests. Stop on the first error
+or change, including cancellation or redirection. No retries or fallbacks.
+
+1. Run the baseline once.
+
+```sh
+python3 -B proxy/public_clients.py "$pilot" --managed-baseline "$trust"
+```
+
+2. Only after baseline success, run curl via local HTTPS once.
+
+```sh
+python3 -B proxy/public_clients.py "$pilot" --managed-https "$trust"
+```
+
+3. Only after HTTPS success, run curl via local SOCKS5h once.
+
+```sh
+python3 -B proxy/public_clients.py "$pilot" --managed-socks5h "$trust"
+```
+
+Require one listener-only curl connection and verified gateway TLS for
+both client actions. HTTPS must verify the listener and SOCKS5h must use
+RFC 1929. The one-use gateway receives a distinct credential. It accepts
+only the fixed CONNECT before contacting the platform. The managed
+platform may terminate TLS and controls DNS and the final address.
+This check establishes neither a direct connection nor a VPS exit.
+
+`attempts` counts entries into the managed tunnel operation, including
+failures during platform lookup. It cannot measure server-side arrivals.
+A missing or unknown result requires investigation. Never paste request
+headers, proxy settings, raw traces or temporary files into reports.
+On a forced stop, check the owned process groups, discard the private
+scratch directory and keep the build out of further trials.
