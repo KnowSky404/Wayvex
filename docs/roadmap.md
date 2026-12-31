@@ -29,6 +29,15 @@ The current Rust library also supports v2 imports, staged comparisons
 and synthetic health replay. These are offline APIs. The proxy still
 reads v1 policy files.
 
+## Network development priority
+
+Start with [controlled direct TCP](specs/network-pilot.md) on an explicitly
+selected experimental build. After isolated verification, require separate
+approval for each owned private and public trial. Next evaluate DNS, remote
+proxy egress, everyday clients, protocol extensions, TUN and signed release
+in that order. These are development priorities. Existing Alpha builds
+and their restrictions stay unchanged.
+
 ## Planned outcomes
 
 The [RC milestone](https://github.com/KnowSky404/Wayvex/milestone/9)

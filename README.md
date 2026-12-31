@@ -50,6 +50,9 @@ to [Alpha.2](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2), 
 See [build verification](proxy/PACKAGING.md) and the [product roadmap](docs/roadmap.md).
 The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps the proxy limited to owned loopback on a trusted, isolated host.
 
+The [controlled TCP pilot](docs/specs/network-pilot.md) defines a separate
+development path. Live trials are on hold. The preview remains loopback-only.
+
 [中文 Wiki](https://github.com/KnowSky404/Wayvex/wiki) ·
 [Offline walkthrough](#try-an-offline-decision) ·
 [Separate Debian source builds](docs/beta2-platforms.md#alpha4-builds-at-5874664)

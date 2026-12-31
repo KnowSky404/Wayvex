@@ -57,6 +57,10 @@ tested shutoff. Require negative tests for each proposed path on owned
 fixtures, including denial before dial, stale state and recovery. Passing
 today's loopback suites alone cannot authorize wider access.
 
+The [controlled TCP pilot](network-pilot.md) addresses N3 separately.
+The Alpha boundary remains unchanged. Only an explicit P5 go decision
+with the required evidence can admit the specified trial.
+
 ## N4 · containment and recovery
 
 1. On an unexpected decision, loss of fixture ownership or uncertain
