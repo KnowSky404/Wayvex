@@ -13,7 +13,7 @@ from https_loopback import TlsFixture
 from loopback import OK, authority, receive
 
 
-class Pilot(TlsFixture):
+class PilotFixture(TlsFixture):
     reload = reload_loopback.Controls.reload
     stats = reload_loopback.Controls.stats
 
@@ -71,6 +71,8 @@ class Pilot(TlsFixture):
                 self.assertIn(b"\r\nAllow: CONNECT\r\n", reply)
             self.assertTrue(self.addr.encode() not in reply and basic(self.local) not in reply)
 
+
+class Pilot(PilotFixture):
     def test_denials_never_dial(self):
         self.launch_pilot()
         with self.assertRaises((ssl.SSLError, ConnectionError)):

@@ -397,7 +397,7 @@ pilot=proxy/target/pilot/debug/wayvex
 
 For example, place the following files together in a private directory.
 Use the [listener certificate format](#https-listener-and-outlet) and [Basic credential
-file](#hop-authentication) described below. Private keys and credentials
+file](#hop-authentication) described above. Private keys and credentials
 must pass the usual ownership and permission checks.
 
 `pilot.conf`
@@ -446,7 +446,8 @@ pilot file, even with the feature enabled.
   success confirms TCP setup. Wayvex cannot inspect the tunnel.
 - The pilot accepts eight sessions including setup. The five-second setup
   and 30-second payload idle limits still apply. Each session ends after
-  at most five minutes, including active transfers. No DNS or retry.
+  at most five minutes, including active transfers. No retries.
+  The numeric `pilot 1` profile has no resolver.
 - Use the [local signals](#live-configuration-and-counters) for status,
   policy and credential changes. Switching mode, listener, scope or
   endpoint requires a restart. A confirmed reload closes old sessions.
@@ -457,12 +458,45 @@ pilot file, even with the feature enabled.
   return to the ordinary binary with matching, reviewed `proxy 1` files.
   Preserve revocations and test allowed and denied cases on loopback.
 
+### Resolve a single approved name
+
+Use [pilot 2](../docs/specs/pilot-routing.md) to **require** the name
+instead of accepting the numeric origin. For an owned non-forwarding
+loopback DNS fixture the complete file is
+
+```text
+pilot 2
+listen https 127.0.0.1:18443 listener.key listener.der issuer.der auth basic client.txt
+origin loopback 127.0.0.1:19443
+dns origin.test 127.0.0.1:15353
+policy policy.wvx
+```
+
+Insert `rule service host origin.test allowed` just before the default
+in the example policy above. Both name and address must select Direct.
+Check for `decision=direct dns=required` before starting. This is a static
+decision. The authenticated client must request `origin.test:19443` and
+verify the origin's DNS identity. Keep the Host header consistent.
+
+The resolver must be an explicit, distinct loopback socket address.
+Wayvex asks for one A record with recursion desired, using UDP first
+and TCP only for a valid truncation. It accepts only the configured IP.
+An alias, additional address, unexpected section or late response fails
+closed. Many public sites use such responses. The one-second lookup
+budget is part of setup. Positive answers last for their TTL up to
+60 seconds. Policy replacement cancels pending lookups and clears the
+cache. Changing the resolver or name requires a restart. No system DNS,
+alternate dial or fallback to a numeric client request.
+
+### Pilot verification
+
 After building both executables, exercise the CLI on owned loopback
 with the [acceptance prerequisites](ACCEPTANCE.md#reproduce).
 
 ```sh
 python3 -B proxy/pilot_check.py "$pilot" proxy/target/debug/wayvex -f
 python3 -B proxy/pilot_origin.py "$pilot" -f
+python3 -B proxy/pilot_dns.py "$pilot" -f
 WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
 

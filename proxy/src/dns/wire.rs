@@ -41,6 +41,8 @@ impl<'a> Query<'a> {
                 let mut msg =
                     MessageBuilder::from_target(Array::default()).map_err(|_| Error::Invalid)?;
                 msg.header_mut().set_id(id);
+                #[cfg(feature = "network-pilot")]
+                msg.header_mut().set_rd(grant.recursion_desired);
                 let mut question = msg.question();
                 question
                     .push((&grant.name, grant.family.rtype()))
@@ -158,5 +160,56 @@ impl<'a> Query<'a> {
             return Err(Error::Denied);
         }
         Ok(Response::Complete(Answer { addresses, ttl }))
+    }
+}
+
+#[cfg(all(test, feature = "network-pilot"))]
+mod pilot_tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn only_pilot_requests_recursion_on_udp_and_tcp() {
+        let address = Ipv4Addr::LOCALHOST;
+        let ordinary = Grant::new("origin.test", Family::A, &[address.into()]).unwrap();
+        let pilot = Grant::new_pilot("Origin.TEST", address).unwrap();
+        for (grant, flags) in [(&ordinary, 0), (&pilot, 1)] {
+            let udp = Query::new(grant, None).unwrap();
+            let tcp = Query::new(grant, Some(udp.id())).unwrap();
+            assert_ne!(udp.id(), tcp.id());
+            for query in [udp, tcp] {
+                assert_eq!(&query.bytes()[2..4], &[flags, 0]);
+                assert_eq!(&query.bytes()[12..], b"\x06origin\x04test\0\0\x01\0\x01");
+            }
+        }
+    }
+
+    #[test]
+    fn pilot_accepts_only_the_single_configured_a_record() {
+        let address = Ipv4Addr::new(10, 0, 0, 1);
+        assert!(Grant::new_pilot("x.localhost", address).is_none());
+        let grant = Grant::new_pilot("origin.example", address).unwrap();
+        let query = Query::new(&grant, None).unwrap();
+        let mut reply = query.bytes().to_vec();
+        reply[2..4].copy_from_slice(&[0x81, 0x80]);
+        reply[7] = 1;
+        // Compressed owner, IN A, seven-second TTL.
+        let record = b"\xc0\x0c\0\x01\0\x01\0\0\0\x07\0\x04\x0a\0\0\x01";
+        reply.extend(record);
+        assert_eq!(
+            query.decode(&reply),
+            Ok(Response::Complete(Answer {
+                addresses: vec![address.into()],
+                ttl: 7,
+            }))
+        );
+        *reply.last_mut().unwrap() = 2;
+        assert_eq!(query.decode(&reply), Err(Error::Denied));
+        *reply.last_mut().unwrap() = 1;
+        reply[7] = 2;
+        reply.extend(record);
+        assert_eq!(query.decode(&reply), Err(Error::Invalid));
+        *reply.last_mut().unwrap() = 2;
+        assert_eq!(query.decode(&reply), Err(Error::Denied));
     }
 }
