@@ -37,20 +37,39 @@ impl Error {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Standard,
+    #[cfg(feature = "network-pilot")]
+    Pilot {
+        named: bool,
+    },
+}
+
+impl Mode {
+    fn authority(self, value: &str) -> Option<Destination> {
+        #[cfg(feature = "network-pilot")]
+        if matches!(self, Self::Pilot { named: true }) {
+            return crate::config::pilot::named_authority(value);
+        }
+        Destination::authority(value)
+    }
+}
+
 pub async fn receive(
     reader: &mut (impl AsyncRead + Unpin),
     auth: Option<&crate::auth::Basic>,
-    connect_only: bool,
+    mode: Mode,
 ) -> Result<(Destination, Exchange), Error> {
     let (head, early) = read_head(reader).await?;
-    parse(&head, early, auth, connect_only)
+    parse(&head, early, auth, mode)
 }
 
 fn parse(
     head: &[u8],
     early: Vec<u8>,
     auth: Option<&crate::auth::Basic>,
-    connect_only: bool,
+    mode: Mode,
 ) -> Result<(Destination, Exchange), Error> {
     use Error::*;
     let mut fields = [httparse::EMPTY_HEADER; 64];
@@ -72,14 +91,14 @@ fn parse(
     }
     match request.method {
         Some("CONNECT") => (),
-        _ if connect_only => return Err(ConnectOnly),
+        _ if !matches!(mode, Mode::Standard) => return Err(ConnectOnly),
         Some("GET" | "HEAD" | "POST") => {
             let (target, forward) = Forward::parse(&request, early)?;
             return Ok((target, Exchange::Forward(forward)));
         }
         _ => return Err(Method),
     }
-    let target = request.path.and_then(Destination::authority).ok_or(Bad)?;
+    let target = mode.authority(request.path.ok_or(Bad)?).ok_or(Bad)?;
     if request.version != Some(1) {
         return Err(Bad);
     }
@@ -88,7 +107,7 @@ fn parse(
         match field.name.to_ascii_lowercase().as_str() {
             "host" if host.is_none() => {
                 let value = std::str::from_utf8(field.value).map_err(|_| Bad)?;
-                host = Some(Destination::authority(value).ok_or(Bad)?);
+                host = Some(mode.authority(value).ok_or(Bad)?);
             }
             "host" | "content-length" | "transfer-encoding" | "expect" | "upgrade" | "trailer"
             | "te" | "authorization" => return Err(Bad),
@@ -144,6 +163,24 @@ mod tests {
 
     const HEAD: &[u8] = b"CONNECT [::1]:123 HTTP/1.1\r\nhOsT: [::1]:123\r\n";
 
+    #[cfg(feature = "network-pilot")]
+    #[tokio::test(flavor = "current_thread")]
+    async fn non_fixture_names_require_explicit_pilot_dns() {
+        let head = b"CONNECT Service.Example:443 HTTP/1.1\r\nHost: service.example:443\r\n\r\n";
+        for mode in [Mode::Standard, Mode::Pilot { named: false }] {
+            assert!(matches!(
+                receive(&mut &head[..], None, mode).await,
+                Err(Error::Bad)
+            ));
+        }
+        let Ok((target, Exchange::Tunnel(_))) =
+            receive(&mut &head[..], None, Mode::Pilot { named: true }).await
+        else {
+            panic!("expected a tunnel")
+        };
+        assert_eq!(target, Destination::Name("service.example".into(), 443));
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn every_split_and_opaque_tail() {
         let head = [HEAD, b"\r\n"].concat();
@@ -152,7 +189,8 @@ mod tests {
         for split in 0..=bytes.len() {
             let (first, second) = bytes.split_at(split);
             let mut input = first.chain(second);
-            let Ok((dest, Exchange::Tunnel(mut body))) = receive(&mut input, None, false).await
+            let Ok((dest, Exchange::Tunnel(mut body))) =
+                receive(&mut input, None, Mode::Standard).await
             else {
                 panic!("split {split}")
             };
@@ -167,14 +205,22 @@ mod tests {
         let mut full = [HEAD, b"X: "].concat();
         full.resize(16384 - 4, b'a');
         full.extend(b"\r\n\r\n");
-        assert!(receive(&mut full.as_slice(), None, false).await.is_ok());
+        assert!(
+            receive(&mut full.as_slice(), None, Mode::Standard)
+                .await
+                .is_ok()
+        );
         full.insert(HEAD.len() + 3, b'a');
         assert!(matches!(
-            receive(&mut full.as_slice(), None, false).await,
+            receive(&mut full.as_slice(), None, Mode::Standard).await,
             Err(Error::Large)
         ));
         let fields = [HEAD, &b"X: a\r\n".repeat(63), b"\r\n"].concat();
-        assert!(receive(&mut fields.as_slice(), None, false).await.is_ok());
+        assert!(
+            receive(&mut fields.as_slice(), None, Mode::Standard)
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -188,7 +234,7 @@ mod tests {
             b"CONNECT 127.0.0.1:80 HTTP/1.1\r\nHost : 127.0.0.1:80\r\n\r\n",
         ] {
             assert!(matches!(
-                receive(&mut bad, None, false).await,
+                receive(&mut bad, None, Mode::Standard).await,
                 Err(Error::Bad)
             ));
         }

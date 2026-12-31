@@ -156,7 +156,7 @@ impl RoutePlan {
 
 pub struct Config {
     #[cfg(feature = "network-pilot")]
-    pub pilot: Option<pilot::Grant>,
+    pub pilot: Option<Box<pilot::Grant>>,
     pub listener: Listener,
     pub listen: SocketAddr,
     pub routes: HashMap<Destination, RoutePlan>,
@@ -463,6 +463,16 @@ fn parse_outlet<'a>(
 }
 
 impl Config {
+    pub fn http_mode(&self) -> crate::http::Mode {
+        #[cfg(feature = "network-pilot")]
+        if let Some(grant) = &self.pilot {
+            return crate::http::Mode::Pilot {
+                named: grant.named(),
+            };
+        }
+        crate::http::Mode::Standard
+    }
+
     pub fn is_pilot(&self) -> bool {
         #[cfg(feature = "network-pilot")]
         {

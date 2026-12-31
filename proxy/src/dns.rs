@@ -1,4 +1,4 @@
-//! One bounded DNS transaction against an explicitly owned loopback fixture.
+//! One bounded DNS transaction against an explicitly configured loopback resolver.
 mod cache;
 mod wire;
 pub use cache::Lookup;
@@ -32,6 +32,8 @@ pub struct Grant {
     name: Name<Array<255>>,
     family: Family,
     allowed: Vec<IpAddr>,
+    #[cfg(feature = "network-pilot")]
+    recursion_desired: bool,
 }
 
 impl Grant {
@@ -52,6 +54,21 @@ impl Grant {
             name: host.parse().ok()?,
             family,
             allowed: allowed.to_vec(),
+            #[cfg(feature = "network-pilot")]
+            recursion_desired: false,
+        })
+    }
+
+    // The caller validates the origin scope. DNS can only confirm that one
+    // preapproved address. It cannot supply an alternative destination.
+    #[cfg(feature = "network-pilot")]
+    pub fn new_pilot(host: &str, address: Ipv4Addr) -> Option<Self> {
+        let host = crate::config::pilot::name(host)?;
+        Some(Self {
+            name: host.parse().ok()?,
+            family: Family::A,
+            allowed: vec![IpAddr::V4(address)],
+            recursion_desired: true,
         })
     }
 }

@@ -57,6 +57,38 @@ class PilotCheck(AuthFixture):
                 self.assertEqual(self.invoke(BINARY, "pilot-inspect", self.path),
                                  (0, report.encode(), b""))
 
+    def test_explicit_names_are_socket_free_and_require_both_decisions(self):
+        resolver = authority(self.spare.getsockname())
+        named = self.text.replace("pilot 1", "pilot 2").replace(
+            "policy policy", f"dns Service.Example {resolver}\npolicy policy")
+        self.path.write_text(named)
+        for binary in (ORDINARY, BINARY):
+            for command in ("check", "serve", "inspect"):
+                self.assertEqual(self.invoke(binary, command, self.path)[0], 3)
+        self.assertEqual(self.invoke(ORDINARY, "pilot-check", self.path)[0], 2)
+        for host, ip, expected in (("yes", "yes", "direct"), ("no", "yes", "deny"),
+                                   ("yes", "no", "deny"), ("no", "no", "deny")):
+            self.policy.write_text(
+                "wayvex 1 100 10\ncandidate allow direct\ncandidate block reject\n"
+                "group yes allow\ngroup no block\n"
+                f"rule h host service.example {host}\nrule i ip 127.0.0.1 {ip}\ndefault no\n")
+            self.assertEqual(self.invoke(BINARY, "pilot-check", self.path)[0], 0)
+            report = f"grant=1 protocol=connect decision={expected} dns=required runtime=unknown\n"
+            self.assertEqual(self.invoke(BINARY, "pilot-inspect", self.path), (0, report.encode(), b""))
+        for bad in ("service", "a.local", "LOCALHOST", "x.lOcAlHoSt", "home.arpa",
+                    "x.home.arpa", "0.in-addr.arpa", "ip6.arpa", "a.test.", "host..name",
+                    "127.0.0.1", "127.1", "0x7f.1", "a@site.test", "é.site", "*.example"):
+            self.path.write_text(named.replace("Service.Example", bad))
+            self.assertEqual(self.invoke(BINARY, "pilot-check", self.path)[0], 3)
+        for bad in (self.addr, authority(self.listen), "resolver.test:53", "10.0.0.1:53",
+                    "127.0.0.1:0", "127.0.0.1:053", resolver + " extra"):
+            self.path.write_text(named.replace(resolver, bad))
+            self.invalid()
+        for bad in (named.replace("pilot 2", "pilot 1"), self.text.replace("pilot 1", "pilot 2"),
+                    named.replace("dns ", "dns x.test 127.0.0.1:53\ndns ")):
+            self.path.write_text(bad)
+            self.invalid()
+
     def test_redacted_rejections(self):
         bind = authority(self.listen)
         for before, after in (

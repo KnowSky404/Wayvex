@@ -91,7 +91,7 @@ async fn establish(
     until: Instant,
 ) -> Result<Established, Vec<u8>> {
     let (requested, exchange) = match protocol {
-        Protocol::Http(auth) => http::receive(client, auth, config.is_pilot())
+        Protocol::Http(auth) => http::receive(client, auth, config.http_mode())
             .await
             .map_err(|e| e.response().into_bytes())?,
         Protocol::Socks(auth) => (
@@ -109,17 +109,14 @@ async fn establish(
             Protocol::Socks(_) => socks::failure(2),
         });
     };
-    // Pilot traffic must never reach a resolver or a proxy handshake.
+    // Check the immutable pilot grant before consulting even a warm DNS cache.
     #[cfg(feature = "network-pilot")]
-    if let Some(grant) = config.pilot {
-        let endpoint = grant.endpoint.into();
-        if !matches!(protocol, Protocol::Http(Some(_)))
+    if let Some(grant) = &config.pilot
+        && (!matches!(protocol, Protocol::Http(Some(_)))
             || !matches!(exchange, Exchange::Tunnel(_))
-            || requested != Destination::Address(endpoint)
-            || plan.fixed() != Some(Route::Direct(endpoint))
-        {
-            return Err(http::Error::Forbidden.response().into_bytes());
-        }
+            || !grant.permits(&requested, plan))
+    {
+        return Err(http::Error::Forbidden.response().into_bytes());
     }
     let gateway = || match protocol {
         Protocol::Http(_) => http::Error::Gateway.response().into_bytes(),
@@ -161,8 +158,8 @@ async fn establish(
         return Err(Vec::new());
     }
     #[cfg(feature = "network-pilot")]
-    if let Some(grant) = config.pilot
-        && route != Route::Direct(grant.endpoint.into())
+    if let Some(grant) = &config.pilot
+        && route != grant.expected()
     {
         return Err(gateway());
     }

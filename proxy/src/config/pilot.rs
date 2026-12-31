@@ -2,7 +2,7 @@
 use super::{
     Config, Destination, Listener, Route, RoutePlan, authority, basic, local, read, split_auth,
 };
-use crate::tls;
+use crate::{dns, tls};
 use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
@@ -17,10 +17,46 @@ enum Scope {
     Public,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
+struct Resolution {
+    host: String,
+    resolver: SocketAddr,
+}
+
+#[derive(Eq, PartialEq)]
 pub struct Grant {
-    pub endpoint: SocketAddrV4,
+    endpoint: SocketAddrV4,
     scope: Scope,
+    dns: Option<Resolution>,
+}
+
+pub fn name(host: &str) -> Option<String> {
+    let host = Destination::dns_name(host)?;
+    if !host.contains('.')
+        || [
+            "localhost",
+            "local",
+            "home.arpa",
+            "in-addr.arpa",
+            "ip6.arpa",
+        ]
+        .iter()
+        .any(|suffix| {
+            host.strip_suffix(suffix)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+        })
+    {
+        return None;
+    }
+    Some(host)
+}
+
+pub fn named_authority(value: &str) -> Option<Destination> {
+    if let Some(ip) = authority(value) {
+        return Some(Destination::Address(ip));
+    }
+    let (host, digits) = value.rsplit_once(':')?;
+    Some(Destination::Name(name(host)?, super::port(digits)?))
 }
 
 // Exclude entire special-purpose blocks, even globally reachable anycast
@@ -60,17 +96,72 @@ impl Grant {
             "public" if endpoint.port() == 443 && public(*endpoint.ip()) => Scope::Public,
             _ => return None,
         };
-        Some(Self { endpoint, scope })
+        Some(Self {
+            endpoint,
+            scope,
+            dns: None,
+        })
     }
 
-    fn routes(self, policy: &str) -> Option<HashMap<Destination, RoutePlan>> {
+    fn with_dns(mut self, line: &str, listen: SocketAddr) -> Option<Self> {
+        let (host, peer) = line.strip_prefix("dns ")?.split_once(' ')?;
+        let resolver = local(peer)?;
+        if resolver.to_string() != peer || resolver == listen || resolver == self.endpoint.into() {
+            return None;
+        }
+        self.dns = Some(Resolution {
+            host: name(host)?,
+            resolver,
+        });
+        Some(self)
+    }
+
+    pub fn named(&self) -> bool {
+        self.dns.is_some()
+    }
+
+    pub fn expected(&self) -> Route {
+        Route::Direct(self.endpoint.into())
+    }
+
+    pub fn permits(&self, requested: &Destination, plan: &RoutePlan) -> bool {
+        match (&self.dns, requested, plan) {
+            (None, Destination::Address(ip), RoutePlan::Fixed(route)) => {
+                *ip == SocketAddr::V4(self.endpoint) && *route == self.expected()
+            }
+            (Some(dns), Destination::Name(host, port), RoutePlan::Resolve { routes, .. }) => {
+                host == &dns.host
+                    && *port == self.endpoint.port()
+                    && routes.as_slice() == [self.expected()]
+            }
+            _ => false,
+        }
+    }
+
+    fn routes(&self, policy: &str) -> Option<HashMap<Destination, RoutePlan>> {
         let doc = Document::parse(policy).ok()?;
         let snapshot = doc.snapshot().ok()?;
-        let endpoint = SocketAddr::V4(self.endpoint);
-        let requested = Destination::Address(endpoint);
+        let direct = |target: &Destination| -> Option<bool> {
+            Some(snapshot.explain(&target.policy_target()?).action() == Action::Direct)
+        };
+        let address = Destination::Address(self.endpoint.into());
         let mut routes = HashMap::new();
-        if snapshot.explain(&requested.policy_target()?).action() == Action::Direct {
-            routes.insert(requested, RoutePlan::Fixed(Route::Direct(endpoint)));
+        if let Some(dns) = &self.dns {
+            // Validate the grant even when denied. Do not export the IP as a second key.
+            let grant = dns::Grant::new_pilot(&dns.host, *self.endpoint.ip())?;
+            let resolver = dns::Resolver::new(dns.resolver)?;
+            let requested = Destination::Name(dns.host.clone(), self.endpoint.port());
+            if direct(&requested)? && direct(&address)? {
+                routes.insert(
+                    requested,
+                    RoutePlan::Resolve {
+                        lookup: Box::new(dns::Lookup::new(grant, resolver)),
+                        routes: vec![self.expected()],
+                    },
+                );
+            }
+        } else if direct(&address)? {
+            routes.insert(address, RoutePlan::Fixed(self.expected()));
         }
         Some(routes)
     }
@@ -80,9 +171,11 @@ impl Config {
     pub fn load_pilot(path: &Path) -> Option<Self> {
         let base = path.parent()?;
         let text = read(path)?;
-        let lines: Vec<_> = text.lines().take(5).collect();
-        let ["pilot 1", listener, origin, policy] = lines.as_slice() else {
-            return None;
+        let lines: Vec<_> = text.lines().take(6).collect();
+        let (listener, origin, dns, policy) = match lines.as_slice() {
+            ["pilot 1", listener, origin, policy] => (listener, origin, None, policy),
+            ["pilot 2", listener, origin, dns, policy] => (listener, origin, Some(dns), policy),
+            _ => return None,
         };
         let fields: Vec<_> = listener.split(' ').collect();
         let (fields, auth) = split_auth(&fields);
@@ -90,7 +183,10 @@ impl Config {
             return None;
         };
         let listen = local(bind)?;
-        let grant = Grant::parse(origin, listen)?;
+        let mut grant = Grant::parse(origin, listen)?;
+        if let Some(line) = dns {
+            grant = grant.with_dns(line, listen)?;
+        }
         let file = policy.strip_prefix("policy ")?;
         if file.is_empty() || file.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return None;
@@ -99,7 +195,7 @@ impl Config {
         let listener = Listener::Https(tls::listener(base, material)?, Some(credential));
         let routes = grant.routes(&read(&base.join(file))?)?;
         Some(Self {
-            pilot: Some(grant),
+            pilot: Some(Box::new(grant)),
             listener,
             listen,
             routes,
@@ -107,18 +203,19 @@ impl Config {
         })
     }
 
-    pub fn pilot_report(&self) -> &'static str {
-        if let Some(endpoint) = self.pilot.map(|g| SocketAddr::V4(g.endpoint))
-            && self
-                .routes
-                .get(&Destination::Address(endpoint))
-                .and_then(RoutePlan::fixed)
-                == Some(Route::Direct(endpoint))
+    pub fn pilot_report(&self) -> String {
+        let grant = self.pilot.as_deref().expect("pilot configuration");
+        let dns = if grant.named() { "required" } else { "off" };
+        let decision = if self
+            .routes
+            .iter()
+            .any(|(key, plan)| grant.permits(key, plan))
         {
-            "grant=1 protocol=connect decision=direct dns=off runtime=unknown"
+            "direct"
         } else {
-            "grant=1 protocol=connect decision=deny dns=off runtime=unknown"
-        }
+            "deny"
+        };
+        format!("grant=1 protocol=connect decision={decision} dns={dns} runtime=unknown")
     }
 }
 
