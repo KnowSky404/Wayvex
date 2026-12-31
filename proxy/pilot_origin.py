@@ -37,13 +37,16 @@ class PilotOrigin(AuthFixture):
         self.download = self.root / "download"
 
     @contextmanager
-    def curl(self, proxy_ca="ca.pem", origin_ca="origin-ca.pem"):
+    def curl(self, proxy_ca="ca.pem", origin_ca="origin-ca.pem", *, sizes=False):
+        report = "%{http_connect} %{response_code}"
+        if sizes:
+            report += " %{size_request} %{size_download} %{size_upload}"
         args = [
             shutil.which("curl"), "-q", "--config", "-", "--silent", "--max-time", "5",
             "--noproxy", "", "--proxy", f"https://{authority(self.listen)}", "--proxy-basic",
             "--proxy-cacert", self.root / proxy_ca, "--cacert", self.root / origin_ca,
             "--http1.1", "--no-location", "--output", self.download,
-            "--write-out", "%{http_connect} %{response_code}", f"https://{self.addr}/fixture",
+            "--write-out", report, f"https://{self.addr}/fixture",
         ]
         with subprocess.Popen(args, env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as client:
@@ -115,10 +118,15 @@ class PilotOrigin(AuthFixture):
             self.result(client, b"200 000", 35, 60)
 
     def test_missing_origin_ip_san_stops_before_http(self):
-        with self.curl() as client:
+        with self.curl(sizes=True) as client:
             with self.origin(san=False) as origin:
-                self.assertFalse(bool(origin.recv(1)))
-            self.result(client, b"200 000", 60)
+                # After rejecting the IP identity curl may close with a reset
+                # instead of EOF. Require independent zero-byte counters too.
+                try:
+                    self.assertEqual(origin.recv(1), b"")
+                except ConnectionResetError:
+                    pass
+            self.result(client, b"200 000 0 0 0", 60)
 
 
 if __name__ == "__main__":

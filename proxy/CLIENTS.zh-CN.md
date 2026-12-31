@@ -12,6 +12,45 @@
 
 ## 本机自测
 
+### 一键检查测试机
+
+在可信、独占的 Linux x86-64 GNU 源码目录下运行。先确认本机已安装下文列出的工具。
+使用有安全更新的 Python 3.11+，把 cryptography 安装在当前虚拟环境或系统目录。
+不要以 root 或容器 PID 1 运行。预留 Rust 编译和临时文件所需空间。
+请预先安装仓库固定的 Rust 版本。脚本会避开标准 rustup 代理，查找已经安装的
+`x86_64-unknown-linux-gnu` 工具链。缺失时按[构建准备](../README.md#build-and-verify)
+单独安装，也可以在 PATH 最前面放入已核验的工具链 `bin` 目录。它会使用该编译器，
+忽略 `RUSTC` 覆盖并禁用 Rust 编译包装器。请勿使用自定义下载代理程序代替 rustc 或 cargo。
+
+以下命令任选一个。
+
+| 想做什么 | 在仓库根目录运行 |
+| --- | --- |
+| 只检查工具、证书能力与子进程权限 | `python3 -B proxy/quickstart.py --check` |
+| 首次从已配好的 Cargo 软件源取得锁定依赖，再构建自测 | `python3 -B proxy/quickstart.py --fetch` |
+| 使用本地缓存，构建并运行完整自测 | `python3 -B proxy/quickstart.py` |
+| 暂时不测 Git，先验证 HTTPS 与 SOCKS5 TCP | `python3 -B proxy/quickstart.py --tcp-only` |
+| 完整自测后再做约 12 分钟的持续使用测试 | `python3 -B proxy/quickstart.py --repeat` |
+
+只有显式的 `--fetch` 步骤需要访问软件源，可与 `--tcp-only` 或 `--repeat` 搭配。
+请使用可信的编译工具、Cargo 配置、环境和专用依赖缓存。不会安装系统软件、启动常驻服务、
+修改路由或运行公网检查。自测会检查子进程跟踪能力，遇到沙箱拒绝时请换用可跟踪自有进程的隔离测试机。
+
+`--tcp-only` 运行 10 项测试，含 HTTPS 文件校验、SOCKS5 认证、并发、撤权和恢复。
+完整自测共 78 项，加入真实 curl 和 Git、配置、下载和浅克隆。加 `--repeat` 共 80 项。
+测试只用临时回环服务。成功时显示 `Loopback OK` 和实验版程序的 SHA-256。
+使用下面的配置示例时，在同一终端设置 `pilot="$PWD/proxy/target/pilot/debug/wayvex"`。
+
+- `Missing or unsupported` 会列出缺少的能力。核对 `rust-toolchain.toml` 和
+  `/usr/local/bin:/usr/bin:/bin` 下实际客户端的版本。如 Git 缺少 `http.maxRetries`，
+  可先用 `--tcp-only`，完整验证仍需要受支持的 Git。
+- `Stopped: build` 时检查依赖缓存、编译器和磁盘。确认可以访问软件源后再使用 `--fetch`。
+  其他阶段失败时用下方分步命令在本机排查，保留原始错误在本机。失败后不要使用旧程序冒充本次构建。
+- Ctrl-C 结束自测时会停止本次启动的进程并清理临时目录。断电或强制终止后先核对进程和
+  `/tmp/wv-local-*` 的归属，再处理本次遗留目录。编译缓存保留，之后可重新自测。
+
+### 分步构建与排查
+
 使用可信的 Linux x86-64 GNU 环境、仓库固定的 Rust 工具链和[原生构建依赖](DEPENDENCIES.md)。
 还需要 Python 3.11+、cryptography、OpenSSL、curl、Git 和
 [隔离验收工具](ACCEPTANCE.md#reproduce)。使用有安全更新的版本，验收环境用过
