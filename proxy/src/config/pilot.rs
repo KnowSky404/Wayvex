@@ -1,7 +1,7 @@
 //! A pilot grant survives policy denial so a reload cannot silently change its scope.
 use super::{
     Basic, Config, Destination, Listener, Profiles, Route, RoutePlan, authority, basic, local,
-    read, split_auth,
+    password, read, split_auth,
 };
 use crate::{dns, tls};
 use std::{
@@ -121,7 +121,7 @@ impl Gateway {
         line: &str,
         scope: Scope,
         listen: SocketAddr,
-        client: &Basic,
+        listener: &Listener,
         profiles: &mut Profiles,
     ) -> Option<Self> {
         let fields: Vec<_> = line.split(' ').collect();
@@ -130,10 +130,20 @@ impl Gateway {
             return None;
         };
         let peer = scope.endpoint(addr, listen)?;
-        let credential = basic(base, auth)??;
-        if client.same_credential(&credential) {
+        let ["auth", "basic", file] = auth else {
             return None;
-        }
+        };
+        let credential = match listener {
+            Listener::Https(_, Some(client)) => {
+                let upstream = Basic::load(base, file)?;
+                if client.same_credential(&upstream) {
+                    return None;
+                }
+                upstream
+            }
+            Listener::Socks(Some(client)) => Basic::load_distinct(base, file, client)?,
+            _ => return None,
+        };
         let (upstream, trust) = tls::Upstream::load_pilot(base, material)?;
         profiles.https.push((upstream, Some(credential)));
         Some(Self { peer, trust })
@@ -228,28 +238,41 @@ impl Grant {
     }
 }
 
+fn client_listener(base: &Path, line: &str) -> Option<(SocketAddr, Listener)> {
+    let fields: Vec<_> = line.split(' ').collect();
+    let (fields, auth) = split_auth(&fields);
+    match fields {
+        ["listen", "https", bind, material @ ..] => Some((
+            local(bind)?,
+            Listener::Https(tls::listener(base, material)?, Some(basic(base, auth)??)),
+        )),
+        ["listen", "socks5", bind] => {
+            Some((local(bind)?, Listener::Socks(Some(password(base, auth)??))))
+        }
+        _ => None,
+    }
+}
+
 impl Config {
     pub fn load_pilot(path: &Path) -> Option<Self> {
         let base = path.parent()?;
         let text = read(path)?;
         let lines: Vec<_> = text.lines().take(7).collect();
-        let (listener, origin, dns, upstream, policy) = match lines.as_slice() {
-            ["pilot 1", listener, origin, policy] => (listener, origin, None, None, policy),
-            ["pilot 2", listener, origin, dns, policy] => {
-                (listener, origin, Some(dns), None, policy)
-            }
-            ["pilot 3", listener, origin, up, policy] => (listener, origin, None, Some(up), policy),
-            ["pilot 3", listener, origin, dns, up, policy] => {
-                (listener, origin, Some(dns), Some(up), policy)
-            }
-            _ => return None,
-        };
-        let fields: Vec<_> = listener.split(' ').collect();
-        let (fields, auth) = split_auth(&fields);
-        let ["listen", "https", bind, material @ ..] = fields else {
+        let [version, bind, origin, options @ .., policy] = lines.as_slice() else {
             return None;
         };
-        let listen = local(bind)?;
+        if !matches!(*version, "pilot 1" | "pilot 2" | "pilot 3") {
+            return None;
+        }
+        let (listen, listener) = client_listener(base, bind)?;
+        let (dns, upstream) = match (*version, options) {
+            ("pilot 1", []) if matches!(listener, Listener::Https(..)) => (None, None),
+            ("pilot 2", []) if matches!(listener, Listener::Socks(_)) => (None, None),
+            ("pilot 2", [dns]) => (Some(dns), None),
+            ("pilot 3", [up]) => (None, Some(up)),
+            ("pilot 3", [dns, up]) => (Some(dns), Some(up)),
+            _ => return None,
+        };
         let mut grant = Grant::parse(origin, listen)?;
         if let Some(line) = dns {
             grant = grant.with_dns(line, listen)?;
@@ -258,11 +281,9 @@ impl Config {
         if file.is_empty() || file.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return None;
         }
-        let credential = basic(base, auth)??;
         let mut profiles = Profiles::default();
         if let Some(line) = upstream {
-            let gateway =
-                Gateway::load(base, line, grant.scope, listen, &credential, &mut profiles)?;
+            let gateway = Gateway::load(base, line, grant.scope, listen, &listener, &mut profiles)?;
             if gateway.peer == grant.endpoint
                 || grant
                     .dns
@@ -273,7 +294,6 @@ impl Config {
             }
             grant.gateway = Some(gateway);
         }
-        let listener = Listener::Https(tls::listener(base, material)?, Some(credential));
         let routes = grant.routes(&read(&base.join(file))?)?;
         Some(Self {
             pilot: Some(Box::new(grant)),
@@ -300,7 +320,12 @@ impl Config {
         } else {
             "deny"
         };
-        format!("grant=1 protocol=connect decision={decision} dns={dns} runtime=unknown")
+        let protocol = if matches!(self.listener, Listener::Socks(_)) {
+            "socks5"
+        } else {
+            "connect"
+        };
+        format!("grant=1 protocol={protocol} decision={decision} dns={dns} runtime=unknown")
     }
 }
 

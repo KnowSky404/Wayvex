@@ -123,6 +123,30 @@ class PilotCheck(AuthFixture):
         (self.root / "remote").write_bytes(self.local)  # inbound file has a final newline
         self.invalid()
 
+    def test_socks_only_with_explicit_auth_on_new_profiles(self):
+        listener = f"listen socks5 {authority(self.listen)} auth rfc1929 local"
+        text = self.text.replace("pilot 1", "pilot 2").replace(self.text.splitlines()[1], listener)
+        dns = f"dns origin.test {authority(self.spare.getsockname())}"
+        up = f"upstream https {authority(self.proxy.getsockname())} proxy.test pin=proxy ca auth basic remote"
+        remote = text.replace("pilot 2", "pilot 3").replace("policy policy", up + "\npolicy policy")
+        for base, decision in ((text, "direct"), (remote, "deny")):
+            for named in (False, True):
+                trial = base.replace(self.addr, self.addr + "\n" + dns) if named else base
+                self.path.write_text(trial)
+                state = "required" if named else "off"
+                report = f"grant=1 protocol=socks5 decision={decision} dns={state} runtime=unknown\n"
+                self.assertEqual(self.invoke(BINARY, "pilot-inspect", self.path), (0, report.encode(), b""))
+                self.assertEqual(self.invoke(BINARY, "serve", self.path)[0], 3)
+                self.assertEqual(self.invoke(ORDINARY, "pilot-serve", self.path)[0], 2)
+        for before, after in (("pilot 2", "pilot 1"), ("socks5", "socks5h"), ("socks5", "mixed"),
+                              ("socks5", "http"), ("auth rfc1929", "auth basic"),
+                              (" auth rfc1929 local", ""), ("127.0.0.1", "0.0.0.0")):
+            self.path.write_text(text.replace(before, after, 1))
+            self.invalid()
+        self.path.write_text(remote)
+        (self.root / "remote").write_bytes(self.local)
+        self.invalid()
+
     def test_redacted_rejections(self):
         bind = authority(self.listen)
         for before, after in (

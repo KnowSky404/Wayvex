@@ -42,6 +42,25 @@ impl Basic {
     }
 
     #[cfg(feature = "network-pilot")]
+    pub fn load_distinct(base: &Path, file: &str, client: &Password) -> Option<Self> {
+        let (data, split) = pair(base, file)?;
+        Self::encode_distinct(&data, split, client)
+    }
+
+    #[cfg(feature = "network-pilot")]
+    fn encode_distinct(data: &[u8], split: usize, client: &Password) -> Option<Self> {
+        // Compare the entire padded RFC 1929 packet, including both lengths.
+        // Its temporary Zeroizing buffer drops before we encode Basic.
+        let same = client
+            .packet
+            .ct_eq(&Password::encode(data, split).packet[..]);
+        if bool::from(same) {
+            return None;
+        }
+        Self::encode(data)
+    }
+
+    #[cfg(feature = "network-pilot")]
     pub fn same_credential(&self, other: &Self) -> bool {
         (self.token.ct_eq(&other.token[..]) & self.len.ct_eq(&other.len)).into()
     }
@@ -76,6 +95,10 @@ pub struct Password {
 impl Password {
     pub fn load(base: &Path, file: &str) -> Option<Self> {
         let (data, split) = pair(base, file)?;
+        Some(Self::encode(&data, split))
+    }
+
+    fn encode(data: &[u8], split: usize) -> Self {
         let mut packet = Zeroizing::new(Vec::with_capacity(PACKET));
         packet.extend([1, split as u8]);
         packet.extend_from_slice(&data[..split]);
@@ -83,7 +106,7 @@ impl Password {
         packet.extend_from_slice(&data[split + 1..]);
         let len = packet.len();
         packet.resize(PACKET, 0);
-        Some(Self { packet, len })
+        Self { packet, len }
     }
 
     pub fn accepts(&self, packet: &[u8; PACKET]) -> bool {
@@ -106,5 +129,25 @@ fn pilot_compares_the_parsed_basic_pair() {
     assert!(first.same_credential(&parse(b"a:b:c\n")));
     for different in [b"x:b:c".as_slice(), b"a:b:d", b"a:b", b"a:b:c "] {
         assert!(!first.same_credential(&parse(different)));
+    }
+}
+
+#[cfg(all(test, feature = "network-pilot"))]
+#[test]
+fn pilot_requires_distinct_socks_and_basic_pairs() {
+    let parse = |bytes: &[u8]| parse_pair(Zeroizing::new(bytes.to_vec())).unwrap();
+    for local in [b"a:b:c".as_slice(), b"a:b:c\n"] {
+        let (data, split) = parse(local);
+        let client = Password::encode(&data, split);
+        assert!(client.request() == b"\x01\x01a\x03b:c");
+        for same in [b"a:b:c".as_slice(), b"a:b:c\n"] {
+            let (data, split) = parse(same);
+            assert!(Basic::encode_distinct(&data, split, &client).is_none());
+        }
+        for different in [b"x:b:c".as_slice(), b"a:b:d", b"a:b", b"a:b:c ", b"ab::c\n"] {
+            let (data, split) = parse(different);
+            let upstream = Basic::encode_distinct(&data, split, &client).unwrap();
+            assert!(upstream.same_credential(&Basic::encode(&data).unwrap()));
+        }
     }
 }

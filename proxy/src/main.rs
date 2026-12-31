@@ -99,24 +99,25 @@ async fn establish(
             Exchange::Tunnel(Vec::new()),
         ),
     };
+    let denied = || match protocol {
+        Protocol::Http(_) => http::Error::Forbidden.response().into_bytes(),
+        Protocol::Socks(_) => socks::failure(2),
+    };
     let Some(plan) = config
         .routes
         .get(&requested)
         .filter(|plan| plan.permits(&requested, matches!(protocol, Protocol::Http(_))))
     else {
-        return Err(match protocol {
-            Protocol::Http(_) => http::Error::Forbidden.response().into_bytes(),
-            Protocol::Socks(_) => socks::failure(2),
-        });
+        return Err(denied());
     };
     // Check the immutable pilot grant before consulting even a warm DNS cache.
     #[cfg(feature = "network-pilot")]
     if let Some(grant) = &config.pilot
-        && (!matches!(protocol, Protocol::Http(Some(_)))
+        && (!matches!(protocol, Protocol::Http(Some(_)) | Protocol::Socks(Some(_)))
             || !matches!(exchange, Exchange::Tunnel(_))
             || !grant.permits(&requested, plan))
     {
-        return Err(http::Error::Forbidden.response().into_bytes());
+        return Err(denied());
     }
     let gateway = || match protocol {
         Protocol::Http(_) => http::Error::Gateway.response().into_bytes(),
