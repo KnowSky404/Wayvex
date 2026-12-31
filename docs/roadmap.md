@@ -41,10 +41,20 @@ explicit settings in each application on a trusted private host. One
 authorized HTTPS proxy must resolve approved names and enforce final
 destinations. Each application must verify the site's TLS identity.
 
-Keep operator infrastructure trials on hold pending a separate P5 decision
-for each stage, private first. The proposed S4 [manual check](specs/public-check.md)
-would test only the fixed managed path. Hold new protocols and TUN pending
-separate scope and review.
+Use [one supervised command](../proxy/CLIENTS.md#run-one-read-only-task)
+for an HTTPS HEAD request, a complete file download, a Git HEAD lookup
+or a shallow clone. The [Chinese quickstart](../proxy/CLIENTS.zh-CN.md)
+covers both listeners, required input files and safe shutdown. These
+source-build capabilities do not change the published Alpha archives.
+
+The [S4 manual check](specs/public-check.md#check-both-real-curl-paths-manually)
+is restricted to a fixed managed path. The [recorded trial](https://github.com/KnowSky404/Wayvex/pull/167)
+completed a verified HTTPS HEAD through each listener with real curl.
+It cannot confirm direct egress or a particular VPS exit.
+Keep operator infrastructure trials on hold
+pending a separate [P5 decision](specs/network-pilot.md#p5--evidence-go-decision-and-rollback)
+for each stage, private first. Continue to prioritize HTTPS and SOCKS5 TCP
+reliability. Hold new protocols and TUN pending separate scope and review.
 
 ## Planned outcomes
 
