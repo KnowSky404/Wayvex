@@ -384,7 +384,8 @@ the test client's explicit proxy setting and use the default offline build.
 ## Experimental TCP pilot
 
 The opt-in [controlled TCP pilot](../docs/specs/network-pilot.md) adds
-an authenticated local listener restricted to one TCP destination. The
+an authenticated local listener restricted to one TCP destination or
+an [explicit list of HTTPS sites](#delegate-an-exact-list-of-https-sites). The
 ordinary build and `proxy 1` files remain loopback-only. Build separately
 from the repository root using the same prefetched dependencies.
 
@@ -540,7 +541,7 @@ fallback is available.
 
 ### Use SOCKS5 for TCP on this machine
 
-In `pilot 2` and `pilot 3` only, replace the entire HTTPS listener line
+In `pilot 2`, `pilot 3` and `pilot 4`, replace the entire HTTPS listener line
 with the following line for an authenticated [SOCKS5 TCP listener](../docs/specs/pilot-routing.md).
 
 ```text
@@ -551,17 +552,86 @@ Use a separate, fresh username and password in a protected credential
 file. RFC 1929 transmits them in cleartext and cannot authenticate the
 listener. Use a trusted private machine, verify the listener before
 connecting and stop clients before releasing the port. Never publish
-this port. The remote gateway in `pilot 3` still requires HTTPS and
+this port. The remote gateway in `pilot 3` or `pilot 4` still requires HTTPS and
 different credentials.
 
 With a DNS row, select `socks5h://127.0.0.1:11080` in curl so the name
 reaches Wayvex. Local resolution by the application changes the request
-to an unauthorized IP. With this listener either format can omit the DNS
-row for a numeric client request. Check for `protocol=socks5` and the
-intended decision before use. Verify the origin's certificate in the
+to an unauthorized IP. For a numeric client request in `pilot 2` or
+`pilot 3`, omit the DNS row. In `pilot 4`, always send the name and never
+add a DNS row. Check the protocol and intended decision before use. Verify the origin's certificate in the
 application. Only authenticated TCP CONNECT is supported. A rejected
 method returns 0xff, a policy failure returns REP 2, and BIND and UDP
 ASSOCIATE return REP 7. Switching listener protocols requires a restart.
+
+### Delegate an exact list of HTTPS sites
+
+The [personal client profile](../docs/specs/daily-client.md) is for a
+trusted single-user machine and an independently authorized HTTPS proxy.
+Use it when the gateway must resolve the approved names, including sites
+with several addresses. Neither the application nor Wayvex should look up
+the site locally. For a fixed IP use pilot 1–3 instead.
+
+For an owned loopback gateway the following `pilot.conf` grants two exact
+names. This example requires a listener key, listener leaf and issuer,
+separate client and gateway credentials, gateway root and expected gateway
+leaf in [the specified formats](#https-listener-and-outlet).
+
+```text
+pilot 4
+listen https 127.0.0.1:18443 listener.key listener.der issuer.der auth basic client.txt
+upstream https loopback 127.0.0.1:20443 proxy.test pin=proxy.der ca.der auth basic gateway.txt
+site origin.test:443
+site second.test:443
+policy policy.wvx
+```
+
+`policy.wvx`
+
+```text
+wayvex 1 100 10
+candidate gateway route 100 up
+candidate block reject
+group allowed gateway
+group denied block
+rule first host origin.test allowed
+rule second host second.test allowed
+default denied
+```
+
+Use the authenticated SOCKS5 listener line above for SOCKS5h. A profile
+has one listener and one HTTPS gateway. Check the file with `pilot-check`
+and `pilot-inspect` before running `pilot-serve`. The example reports
+`sites=2 allowed=2 protocol=connect decision=https dns=delegated runtime=unknown`.
+This confirms the policy snapshot. Connectivity and trust checks occur at
+runtime.
+
+- Supply 1–32 distinct ASCII DNS names, one per row, each on port 443.
+  Case is normalized. No suffix grants, wildcards, numeric targets,
+  trailing dots or search domains. Use `.test` only with an owned
+  loopback gateway. A name must appear in the file **and** select
+  `gateway` in the v1 policy. An unavailable, missing or Direct decision
+  grants no access. Use a deny default. List each required site explicitly.
+- Name the scope of the gateway, a canonical IPv4 address and the
+  expected TLS identity separately. Loopback allows any nonzero port.
+  Private RFC 1918 and public peers allow port 443 or 1024–65535.
+  Require TLS 1.3 and HTTP/1.1 ALPN. Verify both the root and exact
+  leaf via a trusted channel. A changed pin requires a controlled restart.
+- Each new tunnel sends only the approved name and port, matching Host
+  and distinct gateway authentication after TLS verification. The
+  gateway learns the name and must enforce final address and destination
+  restrictions itself. Reject internal, special and platform destinations
+  and unapproved relay. Never use a proxy that cannot enforce these limits.
+  Wayvex cannot attest to the gateway's DNS answers or final address.
+  Keep end-to-end HTTPS verification enabled in the application.
+- Use the [client settings](CLIENTS.md) per command. Disable redirects,
+  retries and bypass. The eight-session limit, five-second setup, 30-second
+  idle and five-minute session limits apply here too. For urgent revocation,
+  block egress independently. To withdraw one name, deny it in policy and
+  wait for a successful reload. This closes **all** old sessions. A rejected
+  reload retains old access. Changing the site list, listener protocol,
+  gateway or its trust requires stopping and restarting with reviewed files.
+  Keep revoked permissions denied during recovery.
 
 ### Use curl and Git
 
@@ -583,6 +653,8 @@ python3 -B proxy/pilot_dns.py "$pilot" -f
 python3 -B proxy/pilot_upstream.py "$pilot" -f
 python3 -B proxy/pilot_socks.py "$pilot" -f
 python3 -B proxy/pilot_clients.py "$pilot" -f
+python3 -B proxy/pilot_sites.py "$pilot" -f
+python3 -B proxy/pilot_site_clients.py "$pilot" -f
 WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
 

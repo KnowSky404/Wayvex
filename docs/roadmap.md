@@ -36,10 +36,10 @@ The opt-in [TCP pilot](specs/network-pilot.md) supports direct connections,
 authenticated HTTPS and SOCKS5 TCP listeners with [curl and Git](../proxy/CLIENTS.md)
 on owned loopback. The default build stays offline and Alpha stays on loopback.
 
-The planned [personal client mode](specs/daily-client.md) would require
+The [personal client mode](specs/daily-client.md) requires
 explicit settings in each application on a trusted private host. One
-authorized HTTPS proxy would resolve approved names and enforce final
-destinations. Each application would still verify the site's TLS identity.
+authorized HTTPS proxy must resolve approved names and enforce final
+destinations. Each application must verify the site's TLS identity.
 
 Keep operator infrastructure trials on hold pending a separate P5 decision
 for each stage, private first. The proposed S4 [manual check](specs/public-check.md)

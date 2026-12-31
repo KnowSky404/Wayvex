@@ -58,8 +58,8 @@ build. See the [routing rules](docs/specs/pilot-routing.md) for explicit
 DNS, one HTTPS upstream and authenticated HTTPS or SOCKS5 TCP listeners.
 The [curl and Git tests](proxy/CLIENTS.md) use owned loopback fixtures.
 
-The planned [personal client mode](docs/specs/daily-client.md) would let
-users explicitly configure individual applications to reach approved HTTPS
+The [personal client profile](proxy/README.md#delegate-an-exact-list-of-https-sites)
+lets users configure individual applications to reach approved HTTPS
 sites through one authorized HTTPS proxy. Infrastructure trials remain on
 hold under P5. The planned S4 [manual check](docs/specs/public-check.md)
 would use only the managed path to a single site. The default build stays

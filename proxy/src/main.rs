@@ -212,7 +212,7 @@ async fn establish(
             // Never turn a locally verified IP into delegated DNS.
             #[cfg(feature = "network-pilot")]
             let requested = match &config.pilot {
-                Some(grant) => grant.tunnel_target(),
+                Some(grant) => grant.tunnel_target(requested).ok_or_else(gateway)?,
                 None => requested,
             };
             peer_early = http::connect(&mut peer, &requested, basic)

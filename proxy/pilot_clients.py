@@ -72,7 +72,7 @@ class ClientGuards(unittest.TestCase):
                 run_client(None, tool, listener, False, credential, target, None, None)
 
 
-class Clients(NamedFixture):
+class ClientFixture(NamedFixture):
     def setUp(self):
         super().setUp()
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -149,7 +149,8 @@ class Clients(NamedFixture):
                 self.assertTrue(head.endswith(b"\r\n\r\n"))
                 first, *headers = head.split(b"\r\n")
                 headers = [line.lower() for line in headers]
-                expected_host = f"host: {self.host}:{self.dest[1]}".encode()
+                port = "" if self.dest[1] == 443 else f":{self.dest[1]}"
+                expected_host = f"host: {self.host}{port}".encode()
                 self.assertTrue([h for h in headers if h.startswith(b"host:")] == [expected_host],
                                 "missing, unexpected or duplicate Host")
                 self.assertFalse(any(line.startswith((b"authorization:", b"proxy-authorization:",
@@ -199,22 +200,7 @@ class Clients(NamedFixture):
 
     def exercise(self, socks, via):
         self.start(socks, via)
-        self.allowed("curl", query=True)
-        self.allowed("git")
-        self.policy.write_text(DENY)
-        self.reload(self.text, 2)
-        self.rejected(97 if socks else 22)
-        self.stats(generation=2, admitted=4, closed=4, pending=0, active=0)
-        self.policy.write_text(self.allow)
-        self.reload(self.text, 3)
-        self.allowed("git", query=True)
-        self.allowed("curl")
-        self.stop()
-        # Keep the closed port reserved without a listening process.
-        with socket.socket() as offline:
-            offline.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            offline.bind(self.listen)
-            self.rejected(7)
+        self.check_recovery(socks)
         origin = self.target.getsockname()
         if via:
             self.gateway.stop()
@@ -223,6 +209,26 @@ class Clients(NamedFixture):
                          + [self.gateway_addr if via else origin] * 4)
         self.assertEqual(self.arrivals, 4)
 
+    def check_recovery(self, socks, query=True):
+        self.allowed("curl", query=query)
+        self.allowed("git")
+        self.policy.write_text(DENY)
+        self.reload(self.text, 2)
+        self.rejected(97 if socks else 22)
+        self.stats(generation=2, admitted=4, closed=4, pending=0, active=0)
+        self.policy.write_text(self.allow)
+        self.reload(self.text, 3)
+        self.allowed("git", query=query)
+        self.allowed("curl")
+        self.stop()
+        # Keep the closed port reserved without a listening process.
+        with socket.socket() as offline:
+            offline.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            offline.bind(self.listen)
+            self.rejected(7)
+
+
+class Clients(ClientFixture):
     def test_https_direct(self):
         self.exercise(False, False)
 

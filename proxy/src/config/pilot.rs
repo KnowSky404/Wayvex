@@ -1,4 +1,7 @@
 //! A pilot grant survives policy denial so a reload cannot silently change its scope.
+mod sites;
+use sites::Sites;
+
 use super::{
     Basic, Config, Destination, Listener, Profiles, Route, RoutePlan, authority, basic, local,
     password, read, split_auth,
@@ -31,7 +34,16 @@ struct Gateway {
 }
 
 #[derive(Eq, PartialEq)]
-pub struct Grant {
+pub struct Grant(Mode);
+
+#[derive(Eq, PartialEq)]
+enum Mode {
+    Pinned(Pinned),
+    Delegated(Sites),
+}
+
+#[derive(Eq, PartialEq)]
+struct Pinned {
     endpoint: SocketAddrV4,
     scope: Scope,
     dns: Option<Resolution>,
@@ -99,37 +111,48 @@ impl Scope {
         }
     }
 
-    fn endpoint(self, value: &str, listen: SocketAddr) -> Option<SocketAddrV4> {
+    fn endpoint(self, value: &str, listen: SocketAddr, delegated: bool) -> Option<SocketAddrV4> {
         let SocketAddr::V4(endpoint) = authority(value)? else {
             return None;
         };
         if SocketAddr::V4(endpoint) == listen || endpoint.to_string() != value {
             return None;
         }
+        let port_allowed = endpoint.port() == 443 || (delegated && endpoint.port() >= 1024);
         match self {
             Self::Loopback if endpoint.ip().is_loopback() => Some(endpoint),
-            Self::Private if endpoint.port() == 443 && endpoint.ip().is_private() => Some(endpoint),
-            Self::Public if endpoint.port() == 443 && public(*endpoint.ip()) => Some(endpoint),
+            Self::Private if port_allowed && endpoint.ip().is_private() => Some(endpoint),
+            Self::Public if port_allowed && public(*endpoint.ip()) => Some(endpoint),
             _ => None,
         }
     }
+}
+
+enum GatewayMode {
+    Pinned(Scope),
+    Delegated,
 }
 
 impl Gateway {
     fn load(
         base: &Path,
         line: &str,
-        scope: Scope,
+        mode: GatewayMode,
         listen: SocketAddr,
         listener: &Listener,
         profiles: &mut Profiles,
     ) -> Option<Self> {
         let fields: Vec<_> = line.split(' ').collect();
         let (fields, auth) = split_auth(&fields);
-        let ["upstream", "https", addr, material @ ..] = fields else {
-            return None;
+        let (peer, material) = match (mode, fields) {
+            (GatewayMode::Pinned(scope), ["upstream", "https", addr, material @ ..]) => {
+                (scope.endpoint(addr, listen, false)?, material)
+            }
+            (GatewayMode::Delegated, ["upstream", "https", scope, addr, material @ ..]) => {
+                (Scope::parse(scope)?.endpoint(addr, listen, true)?, material)
+            }
+            _ => return None,
         };
-        let peer = scope.endpoint(addr, listen)?;
         let ["auth", "basic", file] = auth else {
             return None;
         };
@@ -150,12 +173,12 @@ impl Gateway {
     }
 }
 
-impl Grant {
+impl Pinned {
     fn parse(line: &str, listen: SocketAddr) -> Option<Self> {
         let (scope, value) = line.strip_prefix("origin ")?.split_once(' ')?;
         let scope = Scope::parse(scope)?;
         Some(Self {
-            endpoint: scope.endpoint(value, listen)?,
+            endpoint: scope.endpoint(value, listen, false)?,
             scope,
             dns: None,
             gateway: None,
@@ -175,22 +198,18 @@ impl Grant {
         Some(self)
     }
 
-    pub fn named(&self) -> bool {
-        self.dns.is_some()
-    }
-
-    pub fn expected(&self) -> Route {
+    fn expected(&self) -> Route {
         match &self.gateway {
             Some(gateway) => Route::Https(gateway.peer.into(), 0),
             None => Route::Direct(self.endpoint.into()),
         }
     }
 
-    pub fn tunnel_target(&self) -> Destination {
+    fn tunnel_target(&self) -> Destination {
         Destination::Address(self.endpoint.into())
     }
 
-    pub fn permits(&self, requested: &Destination, plan: &RoutePlan) -> bool {
+    fn permits(&self, requested: &Destination, plan: &RoutePlan) -> bool {
         match (&self.dns, requested, plan) {
             (None, Destination::Address(ip), RoutePlan::Fixed(route)) => {
                 *ip == SocketAddr::V4(self.endpoint) && *route == self.expected()
@@ -238,6 +257,45 @@ impl Grant {
     }
 }
 
+impl Grant {
+    pub fn named(&self) -> bool {
+        match &self.0 {
+            Mode::Pinned(pinned) => pinned.dns.is_some(),
+            Mode::Delegated(_) => true,
+        }
+    }
+
+    pub fn expected(&self) -> Route {
+        match &self.0 {
+            Mode::Pinned(pinned) => pinned.expected(),
+            Mode::Delegated(sites) => sites.route(),
+        }
+    }
+
+    pub fn permits(&self, requested: &Destination, plan: &RoutePlan) -> bool {
+        match &self.0 {
+            Mode::Pinned(pinned) => pinned.permits(requested, plan),
+            Mode::Delegated(sites) => {
+                sites.contains(requested) && plan.fixed() == Some(sites.route())
+            }
+        }
+    }
+
+    pub fn tunnel_target(&self, requested: Destination) -> Option<Destination> {
+        match &self.0 {
+            Mode::Pinned(pinned) => Some(pinned.tunnel_target()),
+            Mode::Delegated(sites) => sites.contains(&requested).then_some(requested),
+        }
+    }
+
+    fn routes(&self, policy: &str) -> Option<HashMap<Destination, RoutePlan>> {
+        match &self.0 {
+            Mode::Pinned(pinned) => pinned.routes(policy),
+            Mode::Delegated(sites) => sites.routes(policy),
+        }
+    }
+}
+
 fn client_listener(base: &Path, line: &str) -> Option<(SocketAddr, Listener)> {
     let fields: Vec<_> = line.split(' ').collect();
     let (fields, auth) = split_auth(&fields);
@@ -257,43 +315,64 @@ impl Config {
     pub fn load_pilot(path: &Path) -> Option<Self> {
         let base = path.parent()?;
         let text = read(path)?;
-        let lines: Vec<_> = text.lines().take(7).collect();
-        let [version, bind, origin, options @ .., policy] = lines.as_slice() else {
+        // Four framing rows, up to 32 site rows, plus one to catch overflow.
+        let lines: Vec<_> = text.lines().take(sites::MAX_SITES + 5).collect();
+        let [version, bind, target, options @ .., policy] = lines.as_slice() else {
             return None;
         };
-        if !matches!(*version, "pilot 1" | "pilot 2" | "pilot 3") {
+        if !matches!(*version, "pilot 1" | "pilot 2" | "pilot 3" | "pilot 4") {
             return None;
-        }
-        let (listen, listener) = client_listener(base, bind)?;
-        let (dns, upstream) = match (*version, options) {
-            ("pilot 1", []) if matches!(listener, Listener::Https(..)) => (None, None),
-            ("pilot 2", []) if matches!(listener, Listener::Socks(_)) => (None, None),
-            ("pilot 2", [dns]) => (Some(dns), None),
-            ("pilot 3", [up]) => (None, Some(up)),
-            ("pilot 3", [dns, up]) => (Some(dns), Some(up)),
-            _ => return None,
-        };
-        let mut grant = Grant::parse(origin, listen)?;
-        if let Some(line) = dns {
-            grant = grant.with_dns(line, listen)?;
         }
         let file = policy.strip_prefix("policy ")?;
         if file.is_empty() || file.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return None;
         }
+        let (listen, listener) = client_listener(base, bind)?;
         let mut profiles = Profiles::default();
-        if let Some(line) = upstream {
-            let gateway = Gateway::load(base, line, grant.scope, listen, &listener, &mut profiles)?;
-            if gateway.peer == grant.endpoint
-                || grant
-                    .dns
-                    .as_ref()
-                    .is_some_and(|d| d.resolver == gateway.peer.into())
-            {
-                return None;
+        let grant = Grant(if *version == "pilot 4" {
+            let gateway = Gateway::load(
+                base,
+                target,
+                GatewayMode::Delegated,
+                listen,
+                &listener,
+                &mut profiles,
+            )?;
+            Mode::Delegated(Sites::parse(gateway, options)?)
+        } else {
+            let (dns, upstream) = match (*version, options) {
+                ("pilot 1", []) if matches!(listener, Listener::Https(..)) => (None, None),
+                ("pilot 2", []) if matches!(listener, Listener::Socks(_)) => (None, None),
+                ("pilot 2", [dns]) => (Some(dns), None),
+                ("pilot 3", [up]) => (None, Some(up)),
+                ("pilot 3", [dns, up]) => (Some(dns), Some(up)),
+                _ => return None,
+            };
+            let mut pinned = Pinned::parse(target, listen)?;
+            if let Some(line) = dns {
+                pinned = pinned.with_dns(line, listen)?;
             }
-            grant.gateway = Some(gateway);
-        }
+            if let Some(line) = upstream {
+                let gateway = Gateway::load(
+                    base,
+                    line,
+                    GatewayMode::Pinned(pinned.scope),
+                    listen,
+                    &listener,
+                    &mut profiles,
+                )?;
+                if gateway.peer == pinned.endpoint
+                    || pinned
+                        .dns
+                        .as_ref()
+                        .is_some_and(|d| d.resolver == gateway.peer.into())
+                {
+                    return None;
+                }
+                pinned.gateway = Some(gateway);
+            }
+            Mode::Pinned(pinned)
+        });
         let routes = grant.routes(&read(&base.join(file))?)?;
         Some(Self {
             pilot: Some(Box::new(grant)),
@@ -306,26 +385,33 @@ impl Config {
 
     pub fn pilot_report(&self) -> String {
         let grant = self.pilot.as_deref().expect("pilot configuration");
-        let dns = if grant.named() { "required" } else { "off" };
-        let decision = if self
-            .routes
-            .iter()
-            .any(|(key, plan)| grant.permits(key, plan))
-        {
-            if grant.gateway.is_some() {
-                "https"
-            } else {
-                "direct"
-            }
-        } else {
-            "deny"
-        };
         let protocol = if matches!(self.listener, Listener::Socks(_)) {
             "socks5"
         } else {
             "connect"
         };
-        format!("grant=1 protocol={protocol} decision={decision} dns={dns} runtime=unknown")
+        let allowed = self
+            .routes
+            .iter()
+            .filter(|(key, plan)| grant.permits(key, plan))
+            .count();
+        let decision = if allowed == 0 {
+            "deny"
+        } else if matches!(grant.expected(), Route::Https(..)) {
+            "https"
+        } else {
+            "direct"
+        };
+        match &grant.0 {
+            Mode::Delegated(sites) => format!(
+                "sites={} allowed={allowed} protocol={protocol} decision={decision} dns=delegated runtime=unknown",
+                sites.len()
+            ),
+            Mode::Pinned(_) => {
+                let dns = if grant.named() { "required" } else { "off" };
+                format!("grant=1 protocol={protocol} decision={decision} dns={dns} runtime=unknown")
+            }
+        }
     }
 }
 
@@ -333,8 +419,8 @@ impl Config {
 mod tests {
     use super::*;
 
-    fn origin(value: &str) -> Option<Grant> {
-        Grant::parse(
+    fn origin(value: &str) -> Option<Pinned> {
+        Pinned::parse(
             &format!("origin {value}"),
             "127.0.0.1:1080".parse().unwrap(),
         )
