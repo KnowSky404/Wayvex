@@ -45,22 +45,27 @@ def _step(listener, counts, window, conn, until, operation):
     # first client's final close_notify. Leave it queued only after the first
     # full write. No second request is processed until shutdown succeeds.
     watch = [] if counts.tcp == counts.writes == 1 else [listener]
-    while True:
+
+    def remaining():
         left = min(window.remaining(), until - time.monotonic())
         if left <= 0:
             raise SetupError("origin-timeout")
+        return left
+
+    while True:
         if watch:
+            remaining()
             _no_extra(listener, counts)
+        # Even a nonblocking accept can straddle a deadline if descheduled.
+        remaining()
         try:
             result = operation()
         except ssl.SSLWantReadError:
-            select.select([*watch, conn], [], [], min(0.2, left))
+            select.select([*watch, conn], [], [], min(0.2, remaining()))
         except ssl.SSLWantWriteError:
-            select.select(watch, [conn], [], min(0.2, left))
+            select.select(watch, [conn], [], min(0.2, remaining()))
         else:
-            window.remaining()
-            if time.monotonic() >= until:
-                raise SetupError("origin-timeout")
+            remaining()
             return result
 
 
@@ -79,13 +84,16 @@ def _exchange(listener, counts, window, conn, request, response):
         received += block
         if not block or not request.startswith(received):
             raise SetupError("origin-request")
-    # Reject trailing bytes even when the sender used another TLS record.
-    try:
-        conn.recv(1)
-    except ssl.SSLWantReadError:
-        pass
-    else:
+
+    def reject_tail():
+        # Reject trailing bytes even when the sender used another TLS record.
+        try:
+            conn.recv(1)
+        except ssl.SSLWantReadError:
+            return
         raise SetupError("origin-request")
+
+    step(until, reject_tail)
     counts.requests += 1
     until = time.monotonic() + WRITE
     left = memoryview(response)
@@ -128,16 +136,18 @@ def serve(listener, context, material, window, counts):
     listener.setblocking(False)
     for _ in range(2):
         while True:
-            left = window.remaining()
+            window.remaining()
             incoming = _accept(listener, counts)
             if incoming:
                 break
-            select.select([listener], [], [], min(0.2, left))
+            select.select([listener], [], [], min(0.2, window.remaining()))
         raw, peer = incoming
         with raw:
+            window.remaining()
             if peer[0] != material.client or raw.getpeername() != peer:
                 raise SetupError("origin-peer")
             raw.setblocking(False)
+            window.remaining()
             with context.wrap_socket(raw, server_side=True, do_handshake_on_connect=False,
                                      suppress_ragged_eofs=False) as conn:
                 _exchange(listener, counts, window, conn, request, response)

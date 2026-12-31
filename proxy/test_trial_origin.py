@@ -6,7 +6,7 @@ import ssl
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from prepare_client import SetupError
 from trial_gate import Window
@@ -23,6 +23,35 @@ def context(pem):
     client.set_alpn_protocols(["http/1.1"])
     client.load_verify_locations(cadata=pem.decode("ascii"))
     return client
+
+
+class Cutoff(unittest.TestCase):
+    def test_queue_inspection_counts_against_every_write_budget(self):
+        for clock in ("utc", "boot", "phase"):
+            with (self.subTest(clock=clock), patch("time.time", return_value=100) as utc,
+                  patch("trial_gate._elapsed", return_value=100) as boot,
+                  patch("time.monotonic", return_value=100) as phase):
+                window = Window(100, 102)
+                counts = origin.Counts(tcp=1)
+                request = origin.exact_request(IP, 18443)
+                conn = Mock()
+                conn.version.return_value = "TLSv1.3"
+                conn.selected_alpn_protocol.return_value = "http/1.1"
+                conn.recv.side_effect = [request, ssl.SSLWantReadError()]
+                conn.send.return_value = 65536
+
+                def pause():
+                    if counts.requests:
+                        {"utc": utc, "boot": boot, "phase": phase}[clock].return_value = 112
+                    raise BlockingIOError
+
+                listener = Mock()
+                listener.accept.side_effect = pause
+                expected = "origin-timeout" if clock == "phase" else "window"
+                with self.assertRaisesRegex(SetupError, expected):
+                    origin._exchange(listener, counts, window, conn, request, b"x" * 65536)
+                self.assertEqual(counts, origin.Counts(1, 1, 1, 0))
+                self.assertEqual(conn.send.call_count, 0)
 
 
 class Exchange(unittest.TestCase):
