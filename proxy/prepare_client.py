@@ -43,8 +43,8 @@ class Profile:
                 "decision=https dns=delegated runtime=unknown")
 
 
-def private_directory(path):
-    """Require a trusted private tree. Do not follow any directory links."""
+def trusted_parents(path):
+    """Check every ancestor without requiring the final directory to exist."""
     path = path.absolute()
     if ".." in path.parts or not SAFE_PATH.fullmatch(str(path)):
         raise SetupError("directory")
@@ -59,6 +59,12 @@ def private_directory(path):
         sticky_tmp = str(parent) == "/tmp" and info.st_mode & stat.S_ISVTX
         if not stat.S_ISDIR(info.st_mode) or (info.st_mode & 0o022 and not sticky_tmp):
             raise SetupError("parent")
+    return path
+
+
+def private_directory(path):
+    """Require a trusted private tree. Do not follow any directory links."""
+    path = trusted_parents(path)
     info = path.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
             or stat.S_IMODE(info.st_mode) != 0o700):

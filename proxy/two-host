@@ -1,0 +1,17 @@
+#!/bin/sh
+# Python site initialization can consult the system account service without HOME.
+set -eu
+case ${HOME-} in
+    /*) ;;
+    *) echo 'HOLD stage=home' >&2; exit 3 ;;
+esac
+case ${1-} in
+    vps) script=vps.py ;;
+    *) echo 'Usage: ./proxy/two-host vps --check | prepare NEW_STATE' >&2; exit 2 ;;
+esac
+shift
+if ! command -v python3 >/dev/null; then
+    echo 'HOLD stage=python-3.11' >&2
+    exit 3
+fi
+exec python3 -E -s -B -- "${0%/*}/$script" "$@"
