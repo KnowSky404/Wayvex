@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from git_origin import GitOrigin
 from loopback import BINARY, listen
@@ -33,9 +33,10 @@ def response(body=BODY, status=b"200 OK", extra=b""):
             + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
 
 
-def send_rejected_download(tls, packet):
-    # curl can abort as soon as it sees a bad length. Queue close_notify
-    # with the short reply so a late write cannot race the client exit.
+def send_short_reply(tls, packet, *, rejected_download=False):
+    # Queue the HEAD or short error reply together with close_notify. A
+    # second write can race curl closing the tunnel after reading headers.
+    # Only a deliberately rejected download can omit its reciprocal alert.
     timeout = tls.gettimeout()
     tls.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
     try:
@@ -46,6 +47,8 @@ def send_rejected_download(tls, packet):
         except ssl.SSLWantReadError:
             raw = None
         except ssl.SSLEOFError:
+            if not rejected_download:
+                raise
             return
     finally:
         tls.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
@@ -54,6 +57,8 @@ def send_rejected_download(tls, packet):
         try:
             raw = tls.unwrap()
         except ssl.SSLEOFError:
+            if not rejected_download:
+                raise
             return
     raw.close()
 
@@ -82,29 +87,39 @@ def request(tls):
 
 class DownloadClose(unittest.TestCase):
     def test_waits_for_peer_with_original_timeout(self):
-        tls, raw = Mock(), Mock()
-        tls.gettimeout.return_value = 5
-        tls.unwrap.side_effect = [ssl.SSLWantReadError(), raw]
-        send_rejected_download(tls, b"short")
-        tls.sendall.assert_called_once_with(b"short")
-        tls.setsockopt.assert_called_with(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
-        tls.settimeout.assert_called_once_with(5)
-        raw.close.assert_called_once_with()
+        for rejected in (False, True):
+            tls, raw = Mock(), Mock()
+            tls.gettimeout.return_value = 5
+            tls.unwrap.side_effect = [ssl.SSLWantReadError(), raw]
+            send_short_reply(tls, b"short", rejected_download=rejected)
+            self.assertEqual(tls.method_calls, [
+                call.gettimeout(), call.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1),
+                call.sendall(b"short"), call.setblocking(False), call.unwrap(),
+                call.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0),
+                call.settimeout(5), call.unwrap(),
+            ])
+            raw.close.assert_called_once_with()
 
-    def test_only_unwrap_eof_is_expected(self):
-        for error in (ssl.SSLEOFError, BrokenPipeError, ConnectionResetError):
-            tls = Mock()
-            tls.sendall.side_effect = error
-            with self.assertRaises(error):
-                send_rejected_download(tls, b"short")
-            tls.unwrap.assert_not_called()
-        for error in (ssl.SSLWantWriteError, BrokenPipeError, ConnectionResetError, TimeoutError):
-            for steps in ([error], [ssl.SSLWantReadError, error]):
+    def test_only_rejected_download_allows_unwrap_eof(self):
+        for rejected in (False, True):
+            for error in (ssl.SSLEOFError, BrokenPipeError, ConnectionResetError):
                 tls = Mock()
-                tls.unwrap.side_effect = steps
+                tls.sendall.side_effect = error
                 with self.assertRaises(error):
-                    send_rejected_download(tls, b"short")
+                    send_short_reply(tls, b"short", rejected_download=rejected)
+                tls.unwrap.assert_not_called()
                 tls.setsockopt.assert_called_with(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+            for error in (ssl.SSLEOFError, ssl.SSLWantWriteError, BrokenPipeError,
+                          ConnectionResetError, TimeoutError):
+                for steps in ([error], [ssl.SSLWantReadError, error]):
+                    tls = Mock()
+                    tls.unwrap.side_effect = steps
+                    if rejected and error is ssl.SSLEOFError:
+                        send_short_reply(tls, b"short", rejected_download=True)
+                    else:
+                        with self.assertRaises(error):
+                            send_short_reply(tls, b"short", rejected_download=rejected)
+                    tls.setsockopt.assert_called_with(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
 
 
 class OutputChecks(unittest.TestCase):
@@ -503,8 +518,10 @@ class Tasks(PreparedFixture):
                             self.assertTrue(data.startswith(method + b" /file HTTP/1.1\r\n"))
                             self.assertTrue(b"\r\nHost: origin.test\r\n" in data, "wrong origin Host")
                             packet = reply
-                        if action == "download" and expected == 3:
-                            send_rejected_download(tls, packet)
+                        if action == "head":
+                            send_short_reply(tls, packet)
+                        elif action == "download" and expected == 3:
+                            send_short_reply(tls, packet, rejected_download=True)
                         else:
                             tls.sendall(packet)
                             tls.unwrap().close()
