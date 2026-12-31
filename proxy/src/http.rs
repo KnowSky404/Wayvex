@@ -13,6 +13,7 @@ pub enum Error {
     Challenge,
     Forbidden,
     Method,
+    ConnectOnly,
     Large,
     Gateway,
     Timeout,
@@ -27,6 +28,7 @@ impl Error {
             }
             Self::Forbidden => "403 Forbidden",
             Self::Method => "405 Method Not Allowed\r\nAllow: CONNECT, GET, HEAD, POST",
+            Self::ConnectOnly => "405 Method Not Allowed\r\nAllow: CONNECT",
             Self::Large => "431 Request Header Fields Too Large",
             Self::Gateway => "502 Bad Gateway",
             Self::Timeout => "504 Gateway Timeout",
@@ -38,15 +40,17 @@ impl Error {
 pub async fn receive(
     reader: &mut (impl AsyncRead + Unpin),
     auth: Option<&crate::auth::Basic>,
+    connect_only: bool,
 ) -> Result<(Destination, Exchange), Error> {
     let (head, early) = read_head(reader).await?;
-    parse(&head, early, auth)
+    parse(&head, early, auth, connect_only)
 }
 
 fn parse(
     head: &[u8],
     early: Vec<u8>,
     auth: Option<&crate::auth::Basic>,
+    connect_only: bool,
 ) -> Result<(Destination, Exchange), Error> {
     use Error::*;
     let mut fields = [httparse::EMPTY_HEADER; 64];
@@ -68,6 +72,7 @@ fn parse(
     }
     match request.method {
         Some("CONNECT") => (),
+        _ if connect_only => return Err(ConnectOnly),
         Some("GET" | "HEAD" | "POST") => {
             let (target, forward) = Forward::parse(&request, early)?;
             return Ok((target, Exchange::Forward(forward)));
@@ -147,7 +152,8 @@ mod tests {
         for split in 0..=bytes.len() {
             let (first, second) = bytes.split_at(split);
             let mut input = first.chain(second);
-            let Ok((dest, Exchange::Tunnel(mut body))) = receive(&mut input, None).await else {
+            let Ok((dest, Exchange::Tunnel(mut body))) = receive(&mut input, None, false).await
+            else {
                 panic!("split {split}")
             };
             assert_eq!(dest, Destination::Address("[::1]:123".parse().unwrap()));
@@ -161,14 +167,14 @@ mod tests {
         let mut full = [HEAD, b"X: "].concat();
         full.resize(16384 - 4, b'a');
         full.extend(b"\r\n\r\n");
-        assert!(receive(&mut full.as_slice(), None).await.is_ok());
+        assert!(receive(&mut full.as_slice(), None, false).await.is_ok());
         full.insert(HEAD.len() + 3, b'a');
         assert!(matches!(
-            receive(&mut full.as_slice(), None).await,
+            receive(&mut full.as_slice(), None, false).await,
             Err(Error::Large)
         ));
         let fields = [HEAD, &b"X: a\r\n".repeat(63), b"\r\n"].concat();
-        assert!(receive(&mut fields.as_slice(), None).await.is_ok());
+        assert!(receive(&mut fields.as_slice(), None, false).await.is_ok());
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -181,7 +187,10 @@ mod tests {
             b"CONNECT x@127.0.0.1:80 HTTP/1.1\r\nHost: x@127.0.0.1:80\r\n\r\n",
             b"CONNECT 127.0.0.1:80 HTTP/1.1\r\nHost : 127.0.0.1:80\r\n\r\n",
         ] {
-            assert!(matches!(receive(&mut bad, None).await, Err(Error::Bad)));
+            assert!(matches!(
+                receive(&mut bad, None, false).await,
+                Err(Error::Bad)
+            ));
         }
     }
 }

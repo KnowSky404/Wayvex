@@ -72,7 +72,7 @@ class Fixture(unittest.TestCase):
         )
         self.launch(conf)
 
-    def launch(self, conf, trace=None):
+    def launch(self, conf, trace=None, *, command="serve"):
         # Keep strace attached as the parent so we can wait for both processes
         # and the completed trace, even on hosts whose PID 1 does not reap.
         prefix = () if trace is None else (
@@ -80,7 +80,7 @@ class Fixture(unittest.TestCase):
         self.tracee = None
         self.reservation.close()
         self.process = subprocess.Popen(
-            [*prefix, BINARY, "serve", conf], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            [*prefix, BINARY, command, conf], stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         self.addCleanup(self.stop)
         self.assertTrue(select.select([self.process.stderr], [], [], 5)[0])

@@ -17,6 +17,7 @@ pub const BUFFER: usize = 16 * 1024;
 // Both directions share one deadline. Only positive payload writes extend it.
 pub struct Idle {
     deadline: Mutex<Instant>,
+    limit: Option<Instant>,
     stats: Arc<Stats>,
 }
 
@@ -29,13 +30,26 @@ impl Idle {
     pub fn with_stats(stats: Arc<Stats>) -> Self {
         Self {
             deadline: Mutex::new(Instant::now() + IDLE),
+            limit: None,
             stats,
         }
     }
 
+    pub fn with_limit(mut self, limit: Instant) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    // Apply the non-renewable cap both to the wakeup and to every
+    // payload write, even if the sink stays ready across expiry.
+    fn expires_at(&self) -> Instant {
+        let idle = *self.deadline.lock().unwrap();
+        self.limit.map_or(idle, |limit| idle.min(limit))
+    }
+
     pub async fn expired(&self) {
         loop {
-            let at = *self.deadline.lock().unwrap();
+            let at = self.expires_at();
             if Instant::now() >= at {
                 return;
             }
@@ -50,7 +64,8 @@ impl Idle {
     ) -> io::Result<()> {
         while !pending.is_empty() {
             let written = poll_fn(|cx| {
-                if Instant::now() >= *self.deadline.lock().unwrap() {
+                let at = self.expires_at();
+                if Instant::now() >= at {
                     return std::task::Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
                 }
                 Pin::new(&mut *sink).poll_write(cx, pending)
@@ -135,6 +150,20 @@ mod tests {
         sent.unwrap();
         assert_eq!(read.unwrap(), 3 * limit);
         assert_eq!(received, [bytes.as_slice(), &extra[..limit]].concat());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn active_stream_cannot_write_past_its_absolute_limit() {
+        let idle = Idle::new();
+        let mut sink = Vec::new();
+        idle.send(&mut sink, b"before").await.unwrap();
+        let limit = Instant::now();
+        let idle = idle.with_limit(limit);
+        assert!(*idle.deadline.lock().unwrap() > limit);
+        assert_eq!(idle.expires_at(), limit);
+        let error = idle.send(&mut sink, b"late").await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(sink, b"before");
     }
 
     #[tokio::test(flavor = "current_thread")]

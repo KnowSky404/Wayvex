@@ -384,7 +384,7 @@ the test client's explicit proxy setting and use the default offline build.
 ## Experimental TCP pilot
 
 The opt-in [controlled TCP pilot](../docs/specs/network-pilot.md) adds
-configuration checks for a single authenticated HTTPS listener. The
+an authenticated HTTPS listener restricted to one TCP destination. The
 ordinary build and `proxy 1` files remain loopback-only. Build separately
 from the repository root using the same prefetched dependencies.
 
@@ -430,15 +430,40 @@ the separate approval rules before any live use.
 Both commands read files without opening sockets. A valid configuration
 can deny all access. Only a v1 Direct decision yields `decision=direct`.
 Reject, unavailable and unmapped routes yield `decision=deny`. Invalid
-files return 3 and incorrect usage returns 2. No pilot serving command is
-enabled at this stage. Roll back by returning to the ordinary build and
-its matching `proxy 1` configuration.
+files return 3 and incorrect usage returns 2.
+
+For an owned, isolated loopback fixture as above, start the listener with
+`"$pilot" pilot-serve pilot.conf`. This command can open real connections.
+Do not supply a live target without the [required controls and approval](../docs/specs/network-pilot.md).
+The binary validates endpoint syntax and policy. It cannot verify ownership,
+firewall policy or the approval window. An ordinary `serve` never accepts a
+pilot file, even with the feature enabled.
+
+- Use an explicit HTTPS proxy, require TLS 1.3, verify its certificate
+  and send Basic credentials only to the listener. Only HTTP/1.1 CONNECT
+  to the exact granted address and port with a matching Host can dial.
+  The client must verify the origin certificate independently. CONNECT
+  success confirms TCP setup. Wayvex cannot inspect the tunnel.
+- The pilot accepts eight sessions including setup. The five-second setup
+  and 30-second payload idle limits still apply. Each session ends after
+  at most five minutes, including active transfers. No DNS or retry.
+- Use the [local signals](#live-configuration-and-counters) for status,
+  policy and credential changes. Switching mode, listener, scope or
+  endpoint requires a restart. A confirmed reload closes old sessions.
+  A rejected reload leaves previous permissions active. On uncertain
+  revocation, block egress externally and verify shutdown. SIGTERM has
+  a two-second drain period.
+- For rollback, stop the pilot, clear the client's proxy setting and
+  return to the ordinary binary with matching, reviewed `proxy 1` files.
+  Preserve revocations and test allowed and denied cases on loopback.
 
 After building both executables, exercise the CLI on owned loopback
 with the [acceptance prerequisites](ACCEPTANCE.md#reproduce).
 
 ```sh
 python3 -B proxy/pilot_check.py "$pilot" proxy/target/debug/wayvex -f
+python3 -B proxy/pilot_origin.py "$pilot" -f
+WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
 
 ## Verification

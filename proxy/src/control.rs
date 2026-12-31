@@ -12,6 +12,10 @@ pub enum Event {
 }
 
 fn compatible(old: &Config, new: &Config) -> bool {
+    #[cfg(feature = "network-pilot")]
+    if old.pilot != new.pilot {
+        return false;
+    }
     old.listen == new.listen
         && match (&old.listener, &new.listener) {
             (Listener::Http, Listener::Http) | (Listener::Mixed, Listener::Mixed) => true,
@@ -28,13 +32,13 @@ struct Load {
 }
 
 impl Load {
-    fn start(path: Arc<Path>) -> io::Result<Self> {
+    fn start(path: Arc<Path>, load: fn(&Path) -> Option<Config>) -> io::Result<Self> {
         let (tx, result) = oneshot::channel();
         let deadline = Instant::now() + crate::SETUP;
         // A stuck filesystem read must not block the executor or delay process
         // shutdown. Keep this single slot occupied even after a timeout.
         let worker = std::thread::Builder::new().spawn(move || {
-            let _ = tx.send(Config::load(&path));
+            let _ = tx.send(load(&path));
         })?;
         Ok(Self {
             result,
@@ -105,7 +109,7 @@ impl Control {
                 return Event::Replacement(None);
             }
             self.timed_out = None;
-            let Ok(load) = Load::start(self.path.clone()) else {
+            let Ok(load) = Load::start(self.path.clone(), current.loader()) else {
                 return Event::Replacement(None);
             };
             self.load = Some(load);

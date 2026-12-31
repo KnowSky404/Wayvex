@@ -290,7 +290,7 @@ mod tests {
                 assert_eq!(raw, head);
                 if head == request {
                     let Ok((dest, crate::Exchange::Forward(parsed))) =
-                        crate::http::parse(&raw, early, None)
+                        crate::http::parse(&raw, early, None, false)
                     else {
                         panic!("request split {split}")
                     };

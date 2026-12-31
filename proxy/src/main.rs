@@ -91,7 +91,7 @@ async fn establish(
     until: Instant,
 ) -> Result<Established, Vec<u8>> {
     let (requested, exchange) = match protocol {
-        Protocol::Http(auth) => http::receive(client, auth)
+        Protocol::Http(auth) => http::receive(client, auth, config.is_pilot())
             .await
             .map_err(|e| e.response().into_bytes())?,
         Protocol::Socks(auth) => (
@@ -109,6 +109,18 @@ async fn establish(
             Protocol::Socks(_) => socks::failure(2),
         });
     };
+    // Pilot traffic must never reach a resolver or a proxy handshake.
+    #[cfg(feature = "network-pilot")]
+    if let Some(grant) = config.pilot {
+        let endpoint = grant.endpoint.into();
+        if !matches!(protocol, Protocol::Http(Some(_)))
+            || !matches!(exchange, Exchange::Tunnel(_))
+            || requested != Destination::Address(endpoint)
+            || plan.fixed() != Some(Route::Direct(endpoint))
+        {
+            return Err(http::Error::Forbidden.response().into_bytes());
+        }
+    }
     let gateway = || match protocol {
         Protocol::Http(_) => http::Error::Gateway.response().into_bytes(),
         Protocol::Socks(_) => socks::failure(1),
@@ -148,6 +160,12 @@ async fn establish(
     if Instant::now() >= until {
         return Err(Vec::new());
     }
+    #[cfg(feature = "network-pilot")]
+    if let Some(grant) = config.pilot
+        && route != Route::Direct(grant.endpoint.into())
+    {
+        return Err(gateway());
+    }
     let socket = TcpStream::connect(route.endpoint())
         .await
         .map_err(|err| match protocol {
@@ -159,6 +177,9 @@ async fn establish(
                 _ => 1,
             }),
         })?;
+    if config.is_pilot() && socket.peer_addr().ok() != Some(route.endpoint()) {
+        return Err(gateway());
+    }
     let bound = socket.local_addr().map_err(|_| gateway())?;
     let mut peer: Stream = match https {
         Some((tls, _)) => tls.connect(socket).await.map_err(|_| gateway())?,
@@ -205,8 +226,9 @@ async fn session(
     config: Arc<Config>,
     mut stop: watch::Receiver<()>,
     mut counts: stats::Session,
-    until: Instant,
+    start: Instant,
 ) {
+    let until = start + SETUP;
     // One absolute setup deadline covers classification, negotiation, dial and reply.
     let (mut client, protocol) = tokio::select! {
         biased;
@@ -278,6 +300,11 @@ async fn session(
     };
     counts.activate();
     let idle = counts.idle();
+    let idle = if config.is_pilot() {
+        idle.with_limit(start + Duration::from_secs(300))
+    } else {
+        idle
+    };
     let transfer = async {
         match exchange {
             Exchange::Tunnel(early) => relay::tunnel(client, peer, early, peer_early, &idle).await,
@@ -335,6 +362,8 @@ async fn run(
     tokio::pin!(stop);
     let mut generation = 1u64;
     let stats = Arc::new(stats::Stats::default());
+    // Mode is immutable across reloads. Setup consumes a slot too.
+    let limit = if config.is_pilot() { 8 } else { MAX_SESSIONS };
     let mut config = Arc::new(config);
     let (cancel, pending) = watch::channel(());
     let mut sessions = JoinSet::new();
@@ -372,8 +401,8 @@ async fn run(
             }
             accepted = listener.accept() => {
                 let Ok((client, remote)) = accepted else { failed = true; break; };
-                if remote.ip().is_loopback() && sessions.len() < MAX_SESSIONS {
-                    sessions.spawn(session(client, config.clone(), pending.clone(), stats.admit(), Instant::now() + SETUP));
+                if remote.ip().is_loopback() && sessions.len() < limit {
+                    sessions.spawn(session(client, config.clone(), pending.clone(), stats.admit(), Instant::now()));
                 } else if remote.ip().is_loopback() {
                     stats.overflow();
                 }
@@ -401,7 +430,7 @@ fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let command = args.next();
     #[cfg(feature = "network-pilot")]
-    if let Some(command @ ("pilot-check" | "pilot-inspect")) =
+    if let Some(command @ ("pilot-check" | "pilot-inspect" | "pilot-serve")) =
         command.as_ref().and_then(|arg| arg.to_str())
     {
         let (Some(file), None) = (args.next(), args.next()) else {
@@ -412,6 +441,9 @@ fn main() -> ExitCode {
             eprintln!("invalid pilot configuration");
             return ExitCode::from(3);
         };
+        if command == "pilot-serve" {
+            return start(config, Path::new(&file));
+        }
         if command == "pilot-inspect" {
             println!("{}", config.pilot_report());
         } else {
@@ -448,10 +480,14 @@ fn main() -> ExitCode {
         println!("valid proxy configuration");
         return ExitCode::SUCCESS;
     }
+    start(config, Path::new(&file))
+}
+
+fn start(config: Config, file: &Path) -> ExitCode {
     match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .and_then(|rt| rt.block_on(serve(config, Path::new(&file))))
+        .and_then(|rt| rt.block_on(serve(config, file)))
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => {

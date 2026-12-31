@@ -37,7 +37,7 @@ class PilotCheck(AuthFixture):
         for command in ("pilot-check", "pilot-inspect", "pilot-serve"):
             self.assertEqual(self.invoke(ORDINARY, command, self.path)[0], 2)
         ordinary = self.settings()
-        for command in ("pilot-check", "pilot-inspect"):
+        for command in ("pilot-check", "pilot-inspect", "pilot-serve"):
             self.assertEqual(self.invoke(BINARY, command, ordinary)[0], 3)
             for args in ((), (self.path, "private-extra")):
                 self.assertEqual(self.invoke(BINARY, command, *args),
@@ -84,7 +84,7 @@ class PilotCheck(AuthFixture):
         self.invalid()
 
     def invalid(self):
-        for command in ("pilot-check", "pilot-inspect"):
+        for command in ("pilot-check", "pilot-inspect", "pilot-serve"):
             result = self.invoke(BINARY, command, self.path)
             self.assertTrue(result == (3, b"", b"invalid pilot configuration\n"))
 
