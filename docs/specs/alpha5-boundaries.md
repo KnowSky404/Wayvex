@@ -60,6 +60,8 @@ today's loopback suites alone cannot authorize wider access.
 The [controlled TCP pilot](network-pilot.md) addresses N3 separately.
 The Alpha boundary remains unchanged. Only an explicit P5 go decision
 with the required evidence can admit the specified trial.
+The separate [public HTTPS check](public-check.md) permits only a bounded
+manual reachability check. It cannot satisfy P5 live acceptance.
 
 ## N4 · containment and recovery
 

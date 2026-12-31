@@ -45,13 +45,18 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   No scanning, packet capture, live or unowned targets, real service profiles
   or other protocols are in scope. Keep credentials and private data out of
   code, tests and logs. No default CI network access or review gate is lifted.
-- The only exception to the external-target and live-use restrictions above
+- One exception to the external-target and live-use restrictions above
   is the [controlled TCP pilot](docs/specs/network-pilot.md). After independent
   code and security review and merge of its contract, develop P1–P5 in the
   opt-in proxy workspace with offline and owned loopback tests. Keep the
   normal builds, Alpha fixtures and default CI unchanged. Hold all live
   trials until the separate P5 decisions and evidence for each stage.
   No broader protocol, dependency, release or deployment authority follows.
+- A separate [public HTTPS check](docs/specs/public-check.md) permits
+  S1–S3 only after independent review and merge of that scope. The
+  exception to the ownership and live-use limits covers only the fixed
+  public request and managed test path there. Keep it out of CI. It
+  cannot approve other targets, private trials or general forwarding.
 - Use the pinned Rust toolchain. Run `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets --frozen -- -D warnings`,
   `cargo test --workspace --frozen` and `cargo build --workspace --frozen`.

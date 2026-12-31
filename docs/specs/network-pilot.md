@@ -1,13 +1,14 @@
 # Controlled TCP egress pilot
 
-NET-01 revision 1 · C2 / R3 · design baseline `89986f1`
+NET-01 revision 2 · C2 / R3 · design baseline `89986f1`
 
 ## Decision
 
-**Develop in isolation. Hold live use.** After independent code and security
+**Develop in isolation. Hold infrastructure trials.** After independent code and security
 review and merge of this contract, implement P1–P5 in the separate proxy
 workspace. Prove each change offline and on owned loopback before merge.
-Only the manual trials below can go beyond [A68](alpha3-safety.md) and
+Only the manual trials below and the [public HTTPS check](public-check.md)
+can go beyond [A68](alpha3-safety.md) and
 [N3](alpha5-boundaries.md). An approved design, a build, a merged PR or a
 passing loopback suite alone never authorizes a live run.
 
