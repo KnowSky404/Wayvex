@@ -28,10 +28,10 @@ def relay(peer, origin, *, failed_handshake):
         for source in ready:
             try:
                 block = source.recv(16384)
-            except BrokenPipeError as error:
-                # An outer TLS read can try to write an alert to a client
-                # that has already quit. Defer this one case to the caller
-                # only after proving no origin bytes remain to be relayed.
+            except (ConnectionResetError, BrokenPipeError) as error:
+                # A client may already have closed the outer TLS stream.
+                # Only defer a gateway read error at confirmed origin EOF.
+                # The caller still has to verify inner TLS and the result.
                 if source is peer and not failed_handshake and not origin.recv(1):
                     return error
                 raise
@@ -78,40 +78,51 @@ class RelayClose(unittest.TestCase):
                 relay(peer, origin, failed_handshake=False)
 
     def test_only_gateway_read_at_origin_eof_can_be_deferred(self):
-        peer, origin = Mock(), Mock()
-        peer.pending.return_value = 1
-        closed = BrokenPipeError()
-        peer.recv.side_effect = closed
-        origin.recv.return_value = b""
-        self.assertIs(relay(peer, origin, failed_handshake=False), closed)
-        origin.recv.assert_called_once_with(1)
-        with self.assertRaises(BrokenPipeError):
-            relay(peer, origin, failed_handshake=True)
-        origin.recv.return_value = b"x"
-        with self.assertRaises(BrokenPipeError):
-            relay(peer, origin, failed_handshake=False)
-        for error in (TimeoutError, ssl.SSLError, ConnectionResetError):
-            peer.recv.side_effect = error
-            with self.assertRaises(error):
+        for kind in (ConnectionResetError, BrokenPipeError):
+            with self.subTest(kind=kind):
+                peer, origin = Mock(), Mock()
+                peer.pending.return_value = 1
+                closed = kind()
+                peer.recv.side_effect = closed
+                origin.recv.return_value = b""
+                with self.assertRaises(kind):
+                    relay(peer, origin, failed_handshake=True)
+                origin.recv.assert_not_called()
+                self.assertIs(relay(peer, origin, failed_handshake=False), closed)
+                origin.recv.assert_called_once_with(1)
+                origin.recv.return_value = b"x"
+                with self.assertRaises(kind):
+                    relay(peer, origin, failed_handshake=False)
+                origin.recv.side_effect = TimeoutError
+                with self.assertRaises(TimeoutError):
+                    relay(peer, origin, failed_handshake=False)
+        for kind in (TimeoutError, ssl.SSLError):
+            peer, origin = Mock(), Mock()
+            peer.pending.return_value = 1
+            peer.recv.side_effect = kind
+            with self.assertRaises(kind):
                 relay(peer, origin, failed_handshake=False)
+            origin.recv.assert_not_called()
 
     def test_origin_read_and_both_writes_are_strict(self):
-        peer, origin = Mock(), Mock()
-        peer.pending.return_value = 0
-        with patch.object(select, "select", return_value=([origin], [], [])):
-            origin.recv.side_effect = BrokenPipeError
-            with self.assertRaises(BrokenPipeError):
-                relay(peer, origin, failed_handshake=False)
-            origin.recv.side_effect = None
-            origin.recv.return_value = b"reply"
-            peer.sendall.side_effect = BrokenPipeError
-            with self.assertRaises(BrokenPipeError):
-                relay(peer, origin, failed_handshake=False)
-        peer.pending.return_value = 1
-        peer.recv.return_value = b"request"
-        origin.sendall.side_effect = BrokenPipeError
-        with self.assertRaises(BrokenPipeError):
-            relay(peer, origin, failed_handshake=False)
+        for kind in (ConnectionResetError, BrokenPipeError):
+            with self.subTest(kind=kind):
+                peer, origin = Mock(), Mock()
+                peer.pending.return_value = 0
+                with patch.object(select, "select", return_value=([origin], [], [])):
+                    origin.recv.side_effect = kind
+                    with self.assertRaises(kind):
+                        relay(peer, origin, failed_handshake=False)
+                    origin.recv.side_effect = None
+                    origin.recv.return_value = b"reply"
+                    peer.sendall.side_effect = kind
+                    with self.assertRaises(kind):
+                        relay(peer, origin, failed_handshake=False)
+                peer.pending.return_value = 1
+                peer.recv.return_value = b"request"
+                origin.sendall.side_effect = kind
+                with self.assertRaises(kind):
+                    relay(peer, origin, failed_handshake=False)
 
 
 class SiteFixture(ClientFixture):
@@ -195,30 +206,39 @@ class SiteClients(SiteFixture):
         self.launch_site(False)
         forward = self.forward_site
 
-        def late_close(failed_handshake):
+        def late_close(failed_handshake, kind=ConnectionResetError):
             forward(failed_handshake)
-            return BrokenPipeError()
+            return kind()
 
+        with patch.object(self, "forward_site", side_effect=lambda failed: late_close(failed, BrokenPipeError)):
+            self.allowed("curl")
         with patch.object(self, "forward_site", side_effect=late_close):
             self.allowed("curl")
             run = self.client_run
-            for damaged in (BODY[:-1], b"x" + BODY[1:]):
+            for override, damaged, message in (
+                    (0, BODY[:-1], "download digest mismatch"),
+                    (0, b"x" + BODY[1:], "download digest mismatch"),
+                    (56, BODY, "56 != 0")):
                 def corrupt(tool):
                     code, data = run(tool)
+                    self.assertEqual(code, 0)
                     self.assertTrue(data == BODY)
-                    return code, damaged
+                    return override, damaged
 
                 with patch.object(self, "client_run", side_effect=corrupt):
-                    with self.assertRaisesRegex(AssertionError, "download digest mismatch"):
+                    with self.assertRaisesRegex(AssertionError, message):
                         self.allowed("curl")
             self.expected = b"wrong ref"
             with self.assertRaisesRegex(AssertionError, "Git ref mismatch"):
                 self.allowed("git")
-        with patch.object(self, "forward_site", return_value=BrokenPipeError()):
-            with self.assertRaises(BrokenPipeError), self.tunnel():
-                pass
-        self.verify_gateway_only(4)
-        self.assertEqual(self.arrivals, 4)
+        for kind in (ConnectionResetError, BrokenPipeError):
+            with patch.object(self, "forward_site", return_value=kind()):
+                with self.assertRaises(kind), self.tunnel():
+                    pass
+                with self.assertRaises(kind), self.tunnel(failed_handshake=True, check_success=True):
+                    pass
+        self.verify_gateway_only(6)
+        self.assertEqual(self.arrivals, 6)
 
     def test_client_observes_origin_close_notify(self):
         self.launch_site(True)
