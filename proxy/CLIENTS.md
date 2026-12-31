@@ -279,3 +279,71 @@ the input names, permissions, certificate format and build without
 turning on tracing. A forced kill or system failure can leave partial
 files. Treat these as secrets and discard incomplete profiles before
 trying a fresh directory. See [recovery](#diagnose-and-recover).
+
+## Run one read-only task
+
+For a single command use the same [five inputs](#inputs) in a writable
+private directory. Start in the repository root. Leave the selected port
+free and stop any existing listener on it first. The command starts its
+own pilot. It waits for that child's acknowledgement after binding.
+A process already listening on the port receives no request. For SOCKS5h,
+change the first input row to `listen socks5 127.0.0.1:11080`. Use only
+a trusted single-user Linux machine with pidfds and child subreaper
+support. Use current security-patched curl and Git from trusted system
+paths (tested with curl 8.14.1 and Git 2.56.1). Git needs HTTPS, SOCKS5h,
+`--no-lazy-fetch` and `http.maxRetries` support.
+
+Each of the following examples is independent. They assume the local
+fixture in [Inputs](#inputs) and the matching operator-run test services.
+Use the same form with your own approved gateway and listed site. Do
+not use these commands to extend the public connectivity check.
+
+```sh
+python3 -B proxy/use_client.py "$pilot" "$work/input" head https://origin.test/file
+python3 -B proxy/use_client.py "$pilot" "$work/input" download https://origin.test/file "$work/download"
+python3 -B proxy/use_client.py "$pilot" "$work/input" ref https://origin.test/repo.git
+python3 -B proxy/use_client.py "$pilot" "$work/input" clone https://origin.test/repo.git "$work/clone"
+```
+
+Use only simple public paths. URLs are visible in process arguments and
+may remain in shell history. Use lowercase ASCII names on port 443 and
+no secrets, accounts, cookies, query, fragment, encoded path, wildcard,
+dot segment or automatic redirect. The input is the source of permission.
+Remove revoked names there before running the helper. A separate profile's
+policy does not change these grants. A fresh private profile under the
+input directory restricts each action to the single selected name. No
+application settings are installed. Use an independent egress restriction
+for the clients and gateway.
+
+| Action | Result on success |
+| --- | --- |
+| `head` | One verified final 2xx status. No response headers on the terminal. |
+| `download` | HTTP 200 with one explicit length. Check the byte count and SHA-256 of `file.bin` against a separately trusted value before use. |
+| `ref` | The advertised HEAD object ID. No account prompts or token handling. |
+| `clone` | The HEAD commit ID of a depth-one, single-branch smart HTTPS clone in `repo`. |
+
+Use a new output directory under a private 0700 parent. Partial transfers
+are never named `file.bin` or `repo`. Clones have no checkout, templates,
+hooks, submodules or retained remote. A non-smart advertisement can cause
+Git to ask for HEAD on the same site before rejecting shallow transfer.
+After stopping the listener the helper removes the remote and verifies
+the only branch, HEAD, history length and object connectivity offline.
+Treat all received data as untrusted. Verify the commit independently.
+Any later network operation needs its own proxy configuration.
+
+Allow 270 seconds per task, including startup and offline checks. The
+underlying 5-second setup, 30-second idle and 300-second session limits
+still apply. Output is limited to 64 MiB per file and 4096 entries, with
+the same total byte budget sampled during transfer and checked before
+returning success. Temporary space may peak higher. This does not limit
+decompressed Git memory. Apply separate disk and memory quotas for
+untrusted repositories. Text output and accepted HTTP headers are bounded
+to 64 KiB. Files without an explicit length or with chunked encoding will
+fail the download check.
+
+On failure, check the reported stage, free port, selected URL, file
+permissions and independent trust material. Do not turn on tracing of
+traffic or credentials. Ctrl-C cancels the client group before stopping
+the listener. After an abrupt kill, verify all processes have exited and
+discard leftover `wv-*` scratch and partial outputs in private storage.
+See [recovery](#diagnose-and-recover) before retrying.

@@ -638,7 +638,10 @@ runtime.
 The [client guide](CLIENTS.md) covers per-command curl and Git settings
 for both listeners, certificate checks and recovery after revocation.
 For a pilot 4 profile, [generate the private files offline](CLIENTS.md#prepare-a-private-profile-offline)
-from operator-supplied gateway and origin trust. The client suite requires
+from operator-supplied gateway and origin trust. You can also
+[run one task](CLIENTS.md#run-one-read-only-task) with a private temporary
+profile for a HEAD request, download, Git HEAD lookup or shallow clone.
+The client suite requires
 Git with HTTPS proxy and SOCKS5h support.
 It creates a temporary Git repository and tests both clients through
 one or two proxy instances on owned loopback.
@@ -658,6 +661,7 @@ python3 -B proxy/pilot_clients.py "$pilot" -f
 python3 -B proxy/pilot_sites.py "$pilot" -f
 python3 -B proxy/pilot_site_clients.py "$pilot" -f
 python3 -B proxy/test_prepare_client.py "$pilot" -f
+python3 -B proxy/test_use_client.py "$pilot" -f
 WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
 
