@@ -62,6 +62,14 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   exception to the ownership and live-use limits covers only the fixed
   public request and managed test path there. Keep it out of CI. It
   cannot approve other targets, private trials or general forwarding.
+- After independent review and merge of the [daily client contract](docs/specs/daily-client.md),
+  implement E1–E5 in order. Only that explicit personal profile may delegate
+  exact names to an authorized HTTPS proxy for ordinary application use.
+  This narrow exception to the ownership, numeric forwarding and live-use
+  rules changes no older profile or P5 infrastructure trial. S4 separately
+  extends the managed manual curl check to both listeners after its gates.
+  Keep all automated checks offline or on owned loopback. No new protocols,
+  unapproved credentials, system proxy changes, release or deployment.
 - Use the pinned Rust toolchain. Run `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets --frozen -- -D warnings`,
   `cargo test --workspace --frozen` and `cargo build --workspace --frozen`.

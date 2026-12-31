@@ -48,12 +48,22 @@ and [decision previews](docs/specs/alpha3-inspect.md). Read about
 before using SIGHUP or SIGUSR1. Disable both signals before rolling back
 to [Alpha.2](https://github.com/KnowSky404/Wayvex/releases/tag/v0.2.0-alpha.2), which lacks `check` and `inspect`.
 See [build verification](proxy/PACKAGING.md) and the [product roadmap](docs/roadmap.md).
-The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps the proxy limited to owned loopback on a trusted, isolated host.
+The [Alpha.5 network review](docs/specs/alpha5-boundaries.md) keeps Alpha
+limited to owned loopback on a trusted, isolated host.
 
-The [controlled TCP pilot](docs/specs/network-pilot.md) defines a separate
-development path. The [manual public HTTPS check](docs/specs/public-check.md)
-has a separate, limited scope. Operator infrastructure trials remain on
-hold and the preview remains loopback-only.
+## Experimental network pilot
+
+The separate [TCP pilot](docs/specs/network-pilot.md) requires an opt-in
+build. See the [routing rules](docs/specs/pilot-routing.md) for explicit
+DNS, one HTTPS upstream and authenticated HTTPS or SOCKS5 TCP listeners.
+The [curl and Git tests](proxy/CLIENTS.md) use owned loopback fixtures.
+
+The planned [personal client mode](docs/specs/daily-client.md) would let
+users explicitly configure individual applications to reach approved HTTPS
+sites through one authorized HTTPS proxy. Infrastructure trials remain on
+hold under P5. The planned S4 [manual check](docs/specs/public-check.md)
+would use only the managed path to a single site. The default build stays
+offline.
 
 [中文 Wiki](https://github.com/KnowSky404/Wayvex/wiki) ·
 [Offline walkthrough](#try-an-offline-decision) ·

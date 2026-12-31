@@ -1,6 +1,6 @@
 # Named destinations and a remote proxy
 
-Revision 1 · C2 / R3 · follows the [TCP pilot](network-pilot.md)
+Revision 1.1 · C2 / R3 · follows the [TCP pilot](network-pilot.md)
 
 ## Scope
 
@@ -14,11 +14,16 @@ workspace, CI and public archives unchanged.
 
 P1–P5 apply except for the explicit additions below. These changes do not
 permit new public checks, changes to system networking or production use.
-The [public check](public-check.md) stays on its original numeric loopback
-grant in a managed environment. It cannot qualify the new paths. Only
+The S1–S3 [public check](public-check.md) stays on its original numeric
+loopback grant in a managed environment. It cannot qualify the new paths. Only
 the operator can approve a separate live trial under P5. Record DNS,
 listener and upstream controls alongside the original evidence.
 If the route, peer, file tree or resolver cannot be trusted, hold the trial.
+
+The later [daily client contract](daily-client.md) defines the only
+exception to R2 and T2 numeric forwarding, with an explicit `pilot 4`
+gateway and site list. It does not change D, R, T or U behavior or
+authorize testing other public targets.
 
 ## D1–D4 · resolve one name
 
