@@ -52,6 +52,11 @@ profiles base, cli and network in network-dev. Review any updates explicitly.
   normal builds, Alpha fixtures and default CI unchanged. Hold all live
   trials until the separate P5 decisions and evidence for each stage.
   No broader protocol, dependency, release or deployment authority follows.
+- Extend the opt-in pilot only under the independently reviewed and
+  merged [routing contract](docs/specs/pilot-routing.md). Land D1–D4,
+  R1–R4, T1–T3 and U1–U3 in order. Keep the original command modes isolated.
+  Use controlled local fixtures and synthetic data. All P5 gates remain
+  for operator infrastructure, including resolver and final egress review.
 - A separate [public HTTPS check](docs/specs/public-check.md) permits
   S1–S3 only after independent review and merge of that scope. The
   exception to the ownership and live-use limits covers only the fixed

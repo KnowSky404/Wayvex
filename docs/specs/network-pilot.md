@@ -1,6 +1,6 @@
 # Controlled TCP egress pilot
 
-NET-01 revision 2 · C2 / R3 · design baseline `89986f1`
+NET-01 revision 3 · C2 / R3 · design baseline `89986f1`
 
 ## Decision
 
@@ -132,6 +132,12 @@ on it for immediate containment. Rotate exposed secrets.
 4. Remove client settings, restore the verified loopback binary and
    matching reviewed files, preserving revocations. Repeat allowed, denied
    and revoked cases in isolation before resuming. Stay stopped if unsure.
+
+## Later pilot formats
+
+The [routing contract](pilot-routing.md) defines explicit opt-in DNS and
+upstream formats and their client tests. Those exceptions apply only to
+the new formats. Keep the original `pilot 1` file and behavior unchanged.
 
 ## Subsequent work
 
