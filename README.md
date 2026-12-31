@@ -63,9 +63,8 @@ lets users configure individual applications to reach approved HTTPS
 sites through one authorized HTTPS proxy. [Prepare the client files](proxy/CLIENTS.md#prepare-a-private-profile-offline)
 without changing system settings, or [run one read-only task](proxy/CLIENTS.md#run-one-read-only-task)
 using a temporary profile and supervised listener. Infrastructure trials
-remain on hold under P5. The planned S4 [manual check](docs/specs/public-check.md)
-would use only the managed path to a single site. The default build stays
-offline.
+remain on hold under P5. The separate [manual curl check](docs/specs/public-check.md#check-both-real-curl-paths-manually)
+uses just one approved site over managed egress. The default build stays offline.
 
 [中文 Wiki](https://github.com/KnowSky404/Wayvex/wiki) ·
 [Offline walkthrough](#try-an-offline-decision) ·

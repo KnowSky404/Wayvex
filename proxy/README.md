@@ -662,8 +662,13 @@ python3 -B proxy/pilot_sites.py "$pilot" -f
 python3 -B proxy/pilot_site_clients.py "$pilot" -f
 python3 -B proxy/test_prepare_client.py "$pilot" -f
 python3 -B proxy/test_use_client.py "$pilot" -f
+python3 -B proxy/test_public_clients.py "$pilot" -f
 WAYVEX_LONG_PILOT=1 python3 -B proxy/pilot_loopback.py "$pilot" -f
 ```
+
+`test_public_clients.py` uses a fake platform only. The
+[manual managed check](../docs/specs/public-check.md#check-both-real-curl-paths-manually)
+has separate requirements and a fixed three-action limit. Never run it in CI.
 
 ## Verification
 

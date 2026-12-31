@@ -6,6 +6,7 @@ import ipaddress
 import re
 import socket
 import sys
+import time
 
 _REQUEST = b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n"
 _END = b"\r\n\r\n"
@@ -90,20 +91,29 @@ def _accepted(head):
     return True
 
 
-async def tunnel(peer):
+def check_deadline(deadline):
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError
+
+
+async def tunnel(peer, *, deadline=None):
     """Open one platform socket. The caller owns both returned streams on success."""
     writer = None
     try:
         # Passing a name to open_connection could silently try multiple addresses.
         host, port = peer
+        check_deadline(deadline)
         address = await _address(host)
+        check_deadline(deadline)
         reader, writer = await asyncio.open_connection(
             str(address), port, flags=socket.AI_NUMERICHOST, limit=_LIMIT - len(_END),
         )
+        check_deadline(deadline)
         writer.write(_REQUEST)
         await writer.drain()
         if not _accepted(await reader.readuntil(_END)):
             raise ConnectionError
+        check_deadline(deadline)
     except (OSError, EOFError, asyncio.LimitOverrunError, ValueError):
         if writer:
             writer.transport.abort()
