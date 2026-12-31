@@ -33,6 +33,31 @@ def response(body=BODY, status=b"200 OK", extra=b""):
             + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
 
 
+def send_rejected_download(tls, packet):
+    # curl can abort as soon as it sees a bad length. Queue close_notify
+    # with the short reply so a late write cannot race the client exit.
+    timeout = tls.gettimeout()
+    tls.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
+    try:
+        tls.sendall(packet)
+        tls.setblocking(False)
+        try:
+            raw = tls.unwrap()
+        except ssl.SSLWantReadError:
+            raw = None
+        except ssl.SSLEOFError:
+            return
+    finally:
+        tls.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+        tls.settimeout(timeout)
+    if raw is None:
+        try:
+            raw = tls.unwrap()
+        except ssl.SSLEOFError:
+            return
+    raw.close()
+
+
 def request(tls):
     data = b""
     while b"\r\n\r\n" not in data:
@@ -53,6 +78,33 @@ def request(tls):
             raise AssertionError("short application request")
         body += part
     return head + b"\r\n\r\n" + body
+
+
+class DownloadClose(unittest.TestCase):
+    def test_waits_for_peer_with_original_timeout(self):
+        tls, raw = Mock(), Mock()
+        tls.gettimeout.return_value = 5
+        tls.unwrap.side_effect = [ssl.SSLWantReadError(), raw]
+        send_rejected_download(tls, b"short")
+        tls.sendall.assert_called_once_with(b"short")
+        tls.setsockopt.assert_called_with(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+        tls.settimeout.assert_called_once_with(5)
+        raw.close.assert_called_once_with()
+
+    def test_only_unwrap_eof_is_expected(self):
+        for error in (ssl.SSLEOFError, BrokenPipeError, ConnectionResetError):
+            tls = Mock()
+            tls.sendall.side_effect = error
+            with self.assertRaises(error):
+                send_rejected_download(tls, b"short")
+            tls.unwrap.assert_not_called()
+        for error in (ssl.SSLWantWriteError, BrokenPipeError, ConnectionResetError, TimeoutError):
+            for steps in ([error], [ssl.SSLWantReadError, error]):
+                tls = Mock()
+                tls.unwrap.side_effect = steps
+                with self.assertRaises(error):
+                    send_rejected_download(tls, b"short")
+                tls.setsockopt.assert_called_with(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
 
 
 class OutputChecks(unittest.TestCase):
@@ -377,7 +429,7 @@ class Tasks(PreparedFixture):
                     clients += _check_calls(trace, self.listen[1])
             return result, clients, gateways
 
-    def task(self, action, reply=None, *, expected=0, url=None, change="", untrusted=False, keep=False):
+    def task(self, action, reply=None, *, expected=0, stage=None, url=None, change="", untrusted=False, keep=False):
         self.reservation.close()
         future = self.pool.submit(self.invoke_task, action, url, change=change)
         count = 0
@@ -404,15 +456,15 @@ class Tasks(PreparedFixture):
                             self.assertTrue(data.startswith(method + b" /file HTTP/1.1\r\n"))
                             self.assertTrue(b"\r\nHost: origin.test\r\n" in data, "wrong origin Host")
                             packet = reply
-                        tls.sendall(packet)
-                        try:
+                        if action == "download" and expected == 3:
+                            send_rejected_download(tls, packet)
+                        else:
+                            tls.sendall(packet)
                             tls.unwrap().close()
-                        except ssl.SSLEOFError:
-                            # curl can abort a truncated or oversized download.
-                            if action != "download" or expected != 3:
-                                raise
         result, clients, gateways = future.result()
         data = self.completed(result, expected, keep=keep)
+        if stage is not None:
+            self.assertTrue(result.stderr == f"task rejected stage={stage}\n".encode(), "wrong rejection stage")
         self.assertEqual((clients, gateways), (count, count))
         if reply is not None:
             if action == "clone" and callable(reply):
@@ -517,20 +569,20 @@ class Tasks(PreparedFixture):
         self.task("clone", b"", expected=3, untrusted=True)
 
     def test_refuse_partial_ambiguous_and_oversized_downloads(self):
-        for packet in (
-                response(b"short", status=b"206 Partial Content"),
-                response(b"short", extra=b"Content-Range: bytes 0-4/30\r\n"),
-                response(b"short")[:-1],
-                response(b"short", extra=b"Content-Length: 5\r\n"),
-                b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nshort",
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nshort\r\n0\r\n\r\n",
-                response(b"", status=b"302 Found", extra=b"Location: https://second.test/\r\n"),
-                b"HTTP/1.1 100 Continue\r\n\r\n" + response(b"short"),
-                b"HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\n"):
-            self.task("download", packet, expected=3)
-        self.task("download", response(b"z" * 8000), expected=3, change="u.LIMIT = 4096")
+        for stage, packet in (
+                ("status", response(b"short", status=b"206 Partial Content")),
+                ("length", response(b"short", extra=b"Content-Range: bytes 0-4/30\r\n")),
+                ("client", response(b"short")[:-1]),
+                ("length", response(b"short", extra=b"Content-Length: 5\r\n")),
+                ("length", b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nshort"),
+                ("length", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nshort\r\n0\r\n\r\n"),
+                ("status", response(b"", status=b"302 Found", extra=b"Location: https://second.test/\r\n")),
+                ("status", b"HTTP/1.1 100 Continue\r\n\r\n" + response(b"short")),
+                ("client", b"HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\n")):
+            self.task("download", packet, expected=3, stage=stage)
+        self.task("download", response(b"z" * 8000), expected=3, stage="client", change="u.LIMIT = 4096")
         self.task("head", response(b"", status=b"302 Found",
-                                   extra=b"Location: https://origin.test/new\r\n"), expected=3)
+                                   extra=b"Location: https://origin.test/new\r\n"), expected=3, stage="status")
 
     def test_empty_remote_or_missing_head_is_not_a_clone(self):
         advertisement = b"001e# service=git-upload-pack\n00000000"
@@ -610,9 +662,7 @@ u.verified_clone = inject
 """
         for change in (before_checks, after_checks):
             previous = origin.posts
-            with patch.object(self, "completed", wraps=self.completed) as checked:
-                self.task("clone", origin.reply, expected=3, change=change)
-            self.assertTrue(checked.call_args.args[0].stderr == b"task rejected stage=output\n")
+            self.task("clone", origin.reply, expected=3, stage="output", change=change)
             self.assertGreater(origin.posts, previous)
             self.assertEqual(sentinel.read_bytes(), b"unchanged")
 
