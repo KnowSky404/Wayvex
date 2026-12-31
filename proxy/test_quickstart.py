@@ -79,7 +79,7 @@ class Quickstart(unittest.TestCase):
         q.verify(set())
         self.assertEqual(self.events, ["build", "pilot_origin", "pilot_socks", "pilot_clients",
                                        "pilot_site_clients", "test_prepare_client", "test_use_client"])
-        self.assertIn("78 tests", self.output.getvalue())
+        self.assertIn("83 tests", self.output.getvalue())
         for call in self.runner.call_args_list[1:]:
             self.assertFalse(Path(call.args[2]["HOME"]).exists())
 

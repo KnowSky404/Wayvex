@@ -38,7 +38,7 @@
 修改路由或运行公网检查。自测会检查子进程跟踪能力，遇到沙箱拒绝时请换用可跟踪自有进程的隔离测试机。
 
 `--tcp-only` 运行 10 项测试，含 HTTPS 文件校验、SOCKS5 认证、并发、撤权和恢复。
-完整自测共 78 项，加入真实 curl 和 Git、配置、下载和浅克隆。加 `--repeat` 共 80 项。
+完整自测共 83 项，加入真实 curl 和 Git、配置、下载和浅克隆。加 `--repeat` 共 85 项。
 测试只用临时回环服务。成功时显示 `Loopback OK` 和实验版程序的 SHA-256。
 使用下面的配置示例时，在同一终端设置 `pilot="$PWD/proxy/target/pilot/debug/wayvex"`。
 
@@ -178,6 +178,20 @@ python3 -B proxy/use_client.py "$pilot" "$work/input" clone https://origin.test/
 - `download` 只接受完整的 200 响应，要求唯一明确的长度。成功时文件在 `$work/download/file.bin`。命令给出字节数和 SHA-256，应和独立可信来源核对。
 - `ref` 查询远端 HEAD，显示对象 ID。只使用无需登录的仓库。
 - `clone` 通过智能 HTTPS 获取默认分支最近一次提交，结果在 `$work/clone/repo`。只有 Git 对象和元数据，不签出工作区文件，也不保留上游地址或代理配置。验收会执行离线 `git fsck` 和对象连通性检查。可用 `git -C "$work/clone/repo" rev-parse --verify HEAD` 核对结果。使用提交内容前请独立确认来源。
+
+若发布方另有可信 SHA-256，可在 `download` 的新目录后加 `--sha256` 和 64 位十六进制值。
+从独立渠道取得期望值，不要把本次下载的计算结果作为期望值。
+下例假设 `expected` 已设置为该值。校验值在进程参数中可见，只用于公开文件摘要。
+
+```sh
+python3 -B proxy/use_client.py "$pilot" "$work/input" download https://origin.test/file "$work/checked" --sha256 "$expected"
+```
+
+- `digest` 表示期望值格式错误或摘要不匹配。前者在启动应用前停止，后者不交付文件。
+- `output` 表示文件、目录或发布条件不符合要求。测试机须支持 Linux procfs 以及禁止覆盖的
+  `renameat2`。文件须在私有本地目录内。不要让其他程序并发写入。
+- 客户端在入口关闭前后、文件改名后分别核对文件身份、大小和内容。只有命令正常退出且
+  打印成功摘要后才可使用文件。未提供期望值时仍应在使用前独立核对输出摘要。
 
 使用小写 ASCII 域名和简单公开路径，避免查询参数、片段、编码字符和私密链接。输出目录必须是新目录。单次任务最长 270 秒，单文件与最终输出合计各限 64 MiB，最多 4096 项。
 传输过程中会抽查目录大小。峰值磁盘占用和解压内存仍需另设系统配额。

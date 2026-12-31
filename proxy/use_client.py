@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 import ctypes
-import hashlib
+from dataclasses import replace
 import os
 from pathlib import Path
 import re
@@ -18,10 +18,10 @@ import time
 
 from cryptography.exceptions import UnsupportedAlgorithm
 
+from client_download import LIMIT, DownloadError, digest, inspect_file
 from prepare_client import (SetupError, new_directory, policy, prepare,
                             private_directory, read_input, write_private)
 
-LIMIT = 64 * 1024 * 1024
 DEADLINE = 270
 TEXT_LIMIT = 65536
 PATH = "/usr/local/bin:/usr/bin:/bin"
@@ -334,11 +334,47 @@ def curl(action, url, profile, home, proxy, deadline, output):
     status, size = response(headers, download)
     if not download:
         return f"status={status}"
-    with partial.open("rb") as stream:
-        if size != os.fstat(stream.fileno()).st_size:
-            raise Rejected("length")
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return f"status=200 bytes={size} sha256={digest}"
+    return inspect_file(partial, size, lambda: check(deadline, proxy))
+
+
+def promote(directory):
+    # The output directory is new and private. Never replace a file that
+    # appeared between the last directory scan and publication.
+    try:
+        rename = ctypes.CDLL(None).renameat2
+    except AttributeError:
+        raise Rejected("output") from None
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    if rename(directory, b"partial", directory, b"file.bin", 1):  # RENAME_NOREPLACE
+        raise Rejected("output")
+
+
+def finish_download(output, received, expected, deadline):
+    def active():
+        check(deadline)
+
+    active()
+    if expected is not None and received.sha256 != expected:
+        raise Rejected("digest")
+    directory = private_directory(output).lstat()
+    fd = os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        staged = inspect_file(output / "partial", received.size, active)
+        if (staged != received or not os.path.samestat(directory, os.fstat(fd))
+                or os.listdir(fd) != ["partial"]):
+            raise Rejected("output")
+        active()
+        promote(fd)
+        active()
+        final = inspect_file(output / "file.bin", received.size, active)
+        # A rename can change ctime. All other fields and the content must match.
+        if (final != replace(received, ctime_ns=final.ctime_ns)
+                or os.listdir(fd) != ["file.bin"] or not os.path.samestat(directory, output.lstat())):
+            raise Rejected("output")
+    finally:
+        os.close(fd)
+    active()
+    return f"status=200 bytes={final.size} sha256={final.sha256}"
 
 
 def git(action, url, profile, home, proxy, deadline, output):
@@ -407,8 +443,10 @@ def destination(path):
         raise
 
 
-def run(binary, source, action, url, path):
+def run(binary, source, action, url, path, expected_digest=None):
     deadline = time.monotonic() + DEADLINE
+    if expected_digest is not None:
+        expected_digest = digest(expected_digest)
     name = target(url)
     binary = binary.resolve(strict=True)
     source = private_directory(source)
@@ -434,13 +472,20 @@ def run(binary, source, action, url, path):
             if list(output.iterdir()) != [partial]:
                 raise Rejected("output")
             check(deadline)
-            partial.rename(output / ("repo" if action == "clone" else "file.bin"))
+            if action == "download":
+                return finish_download(output, result, expected_digest, deadline)
+            partial.rename(output / "repo")
         return result
 
 
 def main(argv):
+    expected_digest = None
+    if len(argv) == 7 and argv[2] == "download" and argv[5] == "--sha256":
+        expected_digest = argv[6]
+        argv = argv[:5]
     if len(argv) < 4 or len(argv) != {"head": 4, "download": 5, "ref": 4, "clone": 5}.get(argv[2]):
-        print("Usage: use_client.py PILOT INPUT head|download|ref|clone URL [NEW_DIR]", file=sys.stderr)
+        print("Usage: use_client.py PILOT INPUT head|download|ref|clone URL [NEW_DIR]\n"
+              "       use_client.py PILOT INPUT download URL NEW_DIR --sha256 HEX", file=sys.stderr)
         return 2
     os.umask(0o077)
     # A launcher may ignore SIGCHLD across exec. Keep every leader waitable
@@ -453,8 +498,8 @@ def main(argv):
         if sys.platform != "linux" or ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
             raise Rejected("supervision")
         result = run(Path(argv[0]), Path(argv[1]), argv[2], argv[3],
-                     Path(argv[4]) if len(argv) == 5 else None)
-    except (Rejected, SetupError) as error:
+                     Path(argv[4]) if len(argv) == 5 else None, expected_digest)
+    except (Rejected, SetupError, DownloadError) as error:
         print(f"task rejected stage={error}", file=sys.stderr)
         return 130 if cancelled else 3
     except (OSError, ValueError, UnsupportedAlgorithm, subprocess.SubprocessError):
