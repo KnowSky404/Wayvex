@@ -1,14 +1,14 @@
 # Controlled TCP egress pilot
 
-NET-01 revision 3 · C2 / R3 · design baseline `89986f1`
+NET-01 revision 4 · C2 / R3 · design baseline `89986f1`
 
 ## Decision
 
 **Develop in isolation. Hold infrastructure trials.** After independent code and security
 review and merge of this contract, implement P1–P5 in the separate proxy
 workspace. Prove each change offline and on owned loopback before merge.
-Only the manual trials below and the [public HTTPS check](public-check.md)
-can go beyond [A68](alpha3-safety.md) and
+Only the manual trials below, the [public HTTPS check](public-check.md)
+and the [opt-in personal client](daily-client.md) can go beyond [A68](alpha3-safety.md) and
 [N3](alpha5-boundaries.md). An approved design, a build, a merged PR or a
 passing loopback suite alone never authorizes a live run.
 
@@ -138,6 +138,12 @@ on it for immediate containment. Rotate exposed secrets.
 The [routing contract](pilot-routing.md) defines explicit opt-in DNS and
 upstream formats and their client tests. Those exceptions apply only to
 the new formats. Keep the original `pilot 1` file and behavior unchanged.
+
+The [daily client contract](daily-client.md) separately permits
+an exact site list and delegated DNS via an authenticated HTTPS gateway.
+Its E1–E5 requirements supersede P2–P3 numeric forwarding for `pilot 4`
+only. P5 remains required for operator infrastructure trials. S4 has its
+own manual request budget.
 
 ## Subsequent work
 

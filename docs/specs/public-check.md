@@ -1,6 +1,6 @@
 # Public HTTPS connectivity check
 
-NET-01b revision 1 · C2 / R3 · manual check only
+NET-01b revision 2 · C2 / R3 · manual check only
 
 ## Decision
 
@@ -11,7 +11,12 @@ non-forwarding fixture and stage order in [P2–P5](network-pilot.md).
 This check can establish reachability through the tested path. It cannot
 demonstrate control of a remote host, direct access through a platform
 proxy, server-side counts, sustained performance or release readiness.
-Keep private infrastructure trials and all other live use on hold.
+Keep private infrastructure trials on hold. The separate
+[daily client contract](daily-client.md) defines personal application
+use and one additional managed check S4. On an S4 build, follow its
+three-action limit and delegated gateway requirements in place of the
+S1 attempt count and S2 numeric adapter. Keep all other controls.
+Never combine both test plans on one build.
 
 ### S1 · bounded public request
 
@@ -75,7 +80,7 @@ this permission. No release or deployment changes.
 
 ## Run the managed check manually
 
-These commands target the managed path only. They require a trusted,
+These S1–S3 commands target the managed path only. They require a trusted,
 isolated Linux host, Python 3.11 or newer, cryptography, the platform
 trust store and an operator-verified `HTTPS_PROXY` (HTTP, no credentials).
 Do not set this variable to an arbitrary server. Use the exact reviewed

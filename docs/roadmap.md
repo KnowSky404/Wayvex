@@ -31,13 +31,20 @@ reads v1 policy files.
 
 ## Network development priority
 
-Start with [controlled direct TCP](specs/network-pilot.md) on an explicitly
-selected experimental build. After isolated verification, require separate
-approval for each owned private and public trial. Next implement
-[DNS, remote proxy egress and everyday client tests](specs/pilot-routing.md)
-in order. Prioritize HTTPS and SOCKS5 TCP in ordinary applications.
-Hold new protocols and TUN pending separate scope and review. Existing Alpha builds
-and their restrictions stay unchanged.
+The opt-in [TCP pilot](specs/network-pilot.md) supports direct connections,
+[explicit DNS and one HTTPS upstream](specs/pilot-routing.md). Test the
+authenticated HTTPS and SOCKS5 TCP listeners with [curl and Git](../proxy/CLIENTS.md)
+on owned loopback. The default build stays offline and Alpha stays on loopback.
+
+The planned [personal client mode](specs/daily-client.md) would require
+explicit settings in each application on a trusted private host. One
+authorized HTTPS proxy would resolve approved names and enforce final
+destinations. Each application would still verify the site's TLS identity.
+
+Keep operator infrastructure trials on hold pending a separate P5 decision
+for each stage, private first. The proposed S4 [manual check](specs/public-check.md)
+would test only the fixed managed path. Hold new protocols and TUN pending
+separate scope and review.
 
 ## Planned outcomes
 
