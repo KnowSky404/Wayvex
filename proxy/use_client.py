@@ -1,0 +1,380 @@
+"""One supervised, read-only Linux client action. See CLIENTS.md for scope."""
+
+from contextlib import contextmanager
+import ctypes
+import hashlib
+import os
+from pathlib import Path
+import re
+import resource
+import select
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+from cryptography.exceptions import UnsupportedAlgorithm
+
+from prepare_client import (SetupError, new_directory, policy, prepare,
+                            private_directory, read_input, write_private)
+
+LIMIT = 64 * 1024 * 1024
+DEADLINE = 270
+TEXT_LIMIT = 65536
+PATH = "/usr/local/bin:/usr/bin:/bin"
+OID = rb"(?:[0-9a-f]{40}|[0-9a-f]{64})"
+GIT = ["git", "--no-replace-objects", "--no-lazy-fetch",
+       "-c", "core.hooksPath=/dev/null", "-c", "core.logAllRefUpdates=false",
+       "-c", "protocol.version=0", "-c", "transfer.bundleURI=false",
+       "-c", "fetch.fsckObjects=true", "-c", "fetch.unpackLimit=1",
+       "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
+cancelled = False
+
+
+class Rejected(Exception):
+    """Only fixed stage names may reach the terminal."""
+
+
+def cancel(*_):
+    # Never interrupt creation of a process group or cleanup of an owned tree.
+    global cancelled
+    cancelled = True
+
+
+def check(deadline, proxy=None):
+    if cancelled:
+        raise Rejected("interrupted")
+    if time.monotonic() >= deadline:
+        raise Rejected("deadline")
+    if proxy is not None and proxy.poll() is not None:
+        raise Rejected("listener")
+
+
+def target(url):
+    if len(url) > 2048:
+        raise Rejected("url")
+    match = re.fullmatch(r"https://([a-z0-9.-]{1,253})(?::443)?(/[A-Za-z0-9._~/-]*)?", url)
+    if not match or any(part in (".", "..") for part in (match[2] or "").split("/")):
+        raise Rejected("url")
+    if "//" in (match[2] or ""):
+        raise Rejected("url")
+    # The pilot has to validate the same exact name in the site list.
+    return match[1]
+
+
+def checked_settings(profile, client):
+    # Keep application settings in protected files. Missing Git configuration
+    # must never become an implicit permission to connect directly.
+    data = read_input(profile.root / f"{client}.conf", 65536)
+    pair = read_input(profile.root / "client.auth", 512)
+    scheme = "https" if profile.protocol == "https" else "socks5h"
+    if client == "git":
+        required = [f"\tproxy = {scheme}://{pair.decode('ascii')}@{profile.listener}".encode()]
+    else:
+        required = [f'proxy = "{scheme}://{profile.listener}"'.encode(),
+                    b'proxy-user = "' + pair + b'"']
+    if not all(line in data.splitlines() for line in required):
+        raise Rejected("settings")
+    return data
+
+
+def restrict(binary, profile, name):
+    if name not in profile.sites:
+        raise Rejected("site")
+    root = profile.root
+    write_private(root / "only.wvx", policy((name,)))
+    (root / "only.wvx").replace(root / "policy.wvx")
+    expected = profile.report().replace(f"allowed={len(profile.sites)}", "allowed=1")
+    result = subprocess.run([binary, "pilot-inspect", root / "pilot.conf"], cwd=root,
+                            stdin=subprocess.DEVNULL, env={}, capture_output=True, timeout=5)
+    if result.returncode or result.stderr or result.stdout != (expected + "\n").encode():
+        raise Rejected("policy")
+
+
+@contextmanager
+def listener(binary, profile, deadline):
+    check(deadline)
+    proxy = subprocess.Popen([binary, "pilot-serve", profile.root / "pilot.conf"],
+                             cwd=profile.root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, env={}, start_new_session=True)
+    try:
+        ready_by = min(deadline, time.monotonic() + 5)
+        while not select.select([proxy.stderr], [], [], 0.05)[0]:
+            check(ready_by, proxy)
+        if os.read(proxy.stderr.fileno(), 64) != b"proxy ready\n":
+            raise Rejected("listener")
+        check(ready_by, proxy)
+        yield proxy
+        check(deadline, proxy)
+    finally:
+        proxy.terminate()
+        try:
+            proxy.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proxy.kill()
+            proxy.wait()
+            raise Rejected("shutdown")
+        finally:
+            proxy.stderr.close()
+    if proxy.returncode:
+        raise Rejected("shutdown")
+
+
+def directory_size(root):
+    total = entries = 0
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as children:
+            for child in children:
+                info = child.stat(follow_symlinks=False)
+                entries += 1
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(child.path)
+                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    total += info.st_size
+                else:
+                    raise Rejected("output")
+                if entries > 4096 or total > LIMIT:
+                    raise Rejected("size")
+    return total
+
+
+def file_limit():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (LIMIT, LIMIT))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def reap(client):
+    # The single-purpose CLI is a Linux child subreaper. Stop any helpers
+    # still in this client's session, including orphaned git-remote-https.
+    try:
+        os.killpg(client.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    client.wait()
+    while True:
+        try:
+            os.waitpid(-client.pid, 0)
+        except ChildProcessError:
+            return
+
+
+def execute(args, home, deadline, *, proxy=None, config=None, output=None):
+    check(deadline, proxy)
+    env = {"PATH": PATH, "HOME": str(home), "XDG_CONFIG_HOME": str(home), "LC_ALL": "C",
+           "GIT_CEILING_DIRECTORIES": str(home.parent), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": str(config) if config else os.devnull,
+           "GIT_ALLOW_PROTOCOL": "https" if config else "", "GIT_TERMINAL_PROMPT": "0"}
+    with tempfile.TemporaryFile(dir=home) as result:
+        client = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=result,
+                                  stderr=subprocess.DEVNULL, cwd=home, env=env,
+                                  start_new_session=True, preexec_fn=file_limit)
+        try:
+            # Observe exit without releasing the group leader's PID. It must
+            # remain reserved until the last signal to this group is sent.
+            descriptor = os.pidfd_open(client.pid)
+            try:
+                while not select.select([descriptor], [], [], 0.05)[0]:
+                    check(deadline, proxy)
+                    if os.fstat(result.fileno()).st_size > TEXT_LIMIT:
+                        raise Rejected("response")
+                    if output:
+                        # Git renames lock and pack files while it works.
+                        try:
+                            directory_size(output)
+                        except FileNotFoundError:
+                            pass
+            finally:
+                os.close(descriptor)
+        finally:
+            reap(client)
+        check(deadline, proxy)
+        if client.returncode:
+            raise Rejected("client" if proxy else "repository")
+        if output:
+            directory_size(output)
+        result.seek(0)
+        data = result.read(TEXT_LIMIT + 1)
+        if len(data) > TEXT_LIMIT:
+            raise Rejected("response")
+        return data
+
+
+def response(headers, download):
+    if not headers.endswith(b"\r\n\r\n"):
+        raise Rejected("response")
+    line, *fields = headers[:-4].split(b"\r\n")
+    match = re.fullmatch(rb"HTTP/1\.[01] (2[0-9]{2}) [ -~]*", line)
+    if not match or download and match[1] != b"200":
+        raise Rejected("status")
+    length = None
+    chunked = False
+    for field in fields:
+        if not re.fullmatch(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+:[\t -~\x80-\xff]*", field):
+            raise Rejected("response")
+        key, _, value = field.partition(b":")
+        key, value = key.lower(), value.strip(b" \t")
+        if key == b"content-length":
+            if length is not None or chunked or not re.fullmatch(rb"[0-9]{1,20}", value):
+                raise Rejected("length")
+            length = int(value)
+        if key == b"transfer-encoding":
+            if download or chunked or length is not None or value.lower() != b"chunked":
+                raise Rejected("length")
+            chunked = True
+        if download and key == b"content-range":
+            raise Rejected("length")
+    if match[1] == b"204" and (length is not None or chunked):
+        raise Rejected("length")
+    if download and (length is None or length > LIMIT):
+        raise Rejected("length")
+    return int(match[1]), length
+
+
+def curl(action, url, profile, home, proxy, deadline, output):
+    download = action == "download"
+    args = ["curl", "-q", "--config", profile.root / "curl.conf",
+            "--suppress-connect-headers", "--dump-header", "-"]
+    if download:
+        partial = output / "partial"
+        args.extend(["--max-filesize", str(LIMIT), "--output", partial])
+    else:
+        args.extend(["--head", "--output", os.devnull])
+    headers = execute([*args, "--url", url], home, deadline, proxy=proxy, output=output)
+    status, size = response(headers, download)
+    if not download:
+        return f"status={status}"
+    with partial.open("rb") as stream:
+        if size != os.fstat(stream.fileno()).st_size:
+            raise Rejected("length")
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return f"status=200 bytes={size} sha256={digest}"
+
+
+def git(action, url, profile, home, proxy, deadline, output):
+    if action == "ref":
+        args = ["ls-remote", "--quiet", "--exit-code", "--", url, "HEAD"]
+    else:
+        args = ["clone", "--quiet", "--depth=1", "--single-branch", "--no-tags",
+                "--no-checkout", "--no-recurse-submodules", "--template=", "--",
+                url, output / "partial"]
+    data = execute([*GIT, *args], home, deadline, proxy=proxy,
+                   config=profile.root / "git.conf", output=output)
+    if action == "ref":
+        match = re.fullmatch(rb"(" + OID + rb")\tHEAD\n", data)
+        if not match or not match[1].strip(b"0"):
+            raise Rejected("head")
+        return "head=" + match[1].decode("ascii")
+    if data:
+        raise Rejected("clone-output")
+
+
+def verified_clone(output, home, deadline):
+    repo = output / "partial"
+    db = repo / ".git"
+    if (list(repo.iterdir()) != [db] or not db.is_dir() or (db / "hooks").exists()
+            or any((db / "objects/info" / name).exists() for name in ("alternates", "http-alternates"))
+            or any((db / "objects/pack").glob("*.promisor"))):
+        raise Rejected("clone-files")
+
+    # All subsequent operations run offline, without the application profile.
+    def offline(*args):
+        return execute([*GIT, "--git-dir", db, *args], home, deadline, output=output)
+
+    offline("remote", "remove", "origin")
+    # Some Git versions leave a dangling remote HEAD after a single-branch
+    # clone. Remove only the symbolic reference, never its local target.
+    offline("update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD")
+    config = offline("config", "--local", "--name-only", "-z", "--list")
+    if offline("remote") or any(not key.startswith((b"core.", b"extensions.objectformat"))
+                                for key in config.split(b"\0") if key):
+        raise Rejected("config")
+    branch = offline("symbolic-ref", "--quiet", "HEAD")
+    head = offline("rev-parse", "--verify", "HEAD^{commit}")
+    if (not re.fullmatch(OID + rb"\n", head)
+            or not branch.startswith(b"refs/heads/") or branch.count(b"\n") != 1
+            or offline("for-each-ref", "--format=%(refname)") != branch
+            or offline("rev-list", "--count", "HEAD") != b"1\n"):
+        raise Rejected("head")
+    if offline("fsck", "--full", "--strict", "--no-reflogs", "--no-progress", "--unreachable"):
+        raise Rejected("connectivity")
+    return "head=" + head.strip().decode("ascii")
+
+
+@contextmanager
+def destination(path):
+    if path is None:
+        yield None
+        return
+    root = new_directory(path)
+    original = root.lstat()
+    try:
+        private_directory(root)
+        yield root
+    except BaseException:
+        if os.path.samestat(original, root.lstat()):
+            shutil.rmtree(root)
+        raise
+
+
+def run(binary, source, action, url, path):
+    deadline = time.monotonic() + DEADLINE
+    name = target(url)
+    binary = binary.resolve(strict=True)
+    source = private_directory(source)
+    with destination(path) as output:
+        with tempfile.TemporaryDirectory(prefix="wv-", dir=source) as scratch:
+            home = Path(scratch) / "home"
+            home.mkdir(mode=0o700)
+            profile = prepare(binary, source, Path(scratch) / "profile")
+            client = curl if action in ("head", "download") else git
+            kind = "curl" if client is curl else "git"
+            expected = checked_settings(profile, kind)
+            restrict(binary, profile, name)
+            with listener(binary, profile, deadline) as proxy:
+                if checked_settings(profile, kind) != expected:
+                    raise Rejected("settings")
+                result = client(action, url, profile, home, proxy, deadline, output)
+            if action == "clone":
+                result = verified_clone(output, home, deadline)
+        check(deadline)
+        if output:
+            directory_size(output)
+            partial = output / "partial"
+            if list(output.iterdir()) != [partial]:
+                raise Rejected("output")
+            partial.rename(output / ("repo" if action == "clone" else "file.bin"))
+        return result
+
+
+def main(argv):
+    if len(argv) < 4 or len(argv) != {"head": 4, "download": 5, "ref": 4, "clone": 5}.get(argv[2]):
+        print("Usage: use_client.py PILOT INPUT head|download|ref|clone URL [NEW_DIR]", file=sys.stderr)
+        return 2
+    os.umask(0o077)
+    # A launcher may ignore SIGCHLD across exec. Keep every leader waitable
+    # so its PID stays reserved and client failures retain their exit code.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    signal.signal(signal.SIGTERM, cancel)
+    signal.signal(signal.SIGINT, cancel)
+    signal.signal(signal.SIGHUP, cancel)
+    try:
+        if sys.platform != "linux" or ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
+            raise Rejected("supervision")
+        result = run(Path(argv[0]), Path(argv[1]), argv[2], argv[3],
+                     Path(argv[4]) if len(argv) == 5 else None)
+    except (Rejected, SetupError) as error:
+        print(f"task rejected stage={error}", file=sys.stderr)
+        return 130 if cancelled else 3
+    except (OSError, ValueError, UnsupportedAlgorithm, subprocess.SubprocessError):
+        print("task rejected stage=files-or-client", file=sys.stderr)
+        return 130 if cancelled else 3
+    print(result)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

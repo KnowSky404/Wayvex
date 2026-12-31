@@ -61,7 +61,9 @@ The [curl and Git tests](proxy/CLIENTS.md) use owned loopback fixtures.
 The [personal client profile](proxy/README.md#delegate-an-exact-list-of-https-sites)
 lets users configure individual applications to reach approved HTTPS
 sites through one authorized HTTPS proxy. [Prepare the client files](proxy/CLIENTS.md#prepare-a-private-profile-offline)
-without changing system settings. Infrastructure trials remain on hold under P5. The planned S4 [manual check](docs/specs/public-check.md)
+without changing system settings, or [run one read-only task](proxy/CLIENTS.md#run-one-read-only-task)
+using a temporary profile and supervised listener. Infrastructure trials
+remain on hold under P5. The planned S4 [manual check](docs/specs/public-check.md)
 would use only the managed path to a single site. The default build stays
 offline.
 

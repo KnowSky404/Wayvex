@@ -34,7 +34,9 @@ def relay(peer, origin, *, failed_handshake):
                 peer.setblocking(False)
                 try:
                     peer.unwrap().close()
-                except ssl.SSLWantReadError:
+                except (ssl.SSLWantReadError, ssl.SSLEOFError):
+                    # The origin has finished and all writes completed.
+                    # A client can already have closed this last TLS hop.
                     pass
                 return
             (origin if source is peer else peer).sendall(block)
