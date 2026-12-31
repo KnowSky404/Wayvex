@@ -202,6 +202,53 @@ class OutputChecks(unittest.TestCase):
                 self.assertEqual(self.size(False), 5)
                 final.unlink()
 
+    def test_pack_recount_handles_vanishing_locks_only_while_git_runs(self):
+        folder = self.root / "partial/.git/objects/pack"
+        folder.mkdir(parents=True)
+        temporary = folder / "tmp_pack_abcdef"
+        final = folder / ("pack-" + "d" * 40 + ".pack")
+        lock = self.root / "partial/.git/config.lock"
+        temporary.write_bytes(b"bytes")
+        final.hardlink_to(temporary)
+        real = os.lstat
+
+        def install(_):
+            temporary.unlink()
+            lock.touch()
+
+        def release(name, *, dir_fd=None):
+            if name == lock.name:
+                lock.unlink()
+            return real(name, dir_fd=dir_fd)
+
+        with patch.object(os, "lstat", side_effect=release):
+            with patch.object(use_client.time, "sleep", side_effect=install) as wait:
+                self.assertEqual(self.size(True), 5)
+            wait.assert_called_once_with(0.02)
+            self.assertFalse(lock.exists())
+            lock.touch()
+            with self.assertRaises(FileNotFoundError):
+                self.size(False)
+        self.assertEqual(self.size(False), 5)
+
+    def test_pack_recount_cannot_wait_again_or_accept_another_link(self):
+        folder = self.root / "partial/.git/objects/pack"
+        folder.mkdir(parents=True)
+        temporary = folder / "tmp_idx_abcdef"
+        final = folder / ("pack-" + "d" * 40 + ".idx")
+        temporary.write_bytes(b"bytes")
+        final.hardlink_to(temporary)
+
+        def install(_):
+            temporary.unlink()
+            (folder / "tmp_rev_abcdef").hardlink_to(self.outside)
+
+        with patch.object(use_client.time, "sleep", side_effect=install) as wait:
+            with self.assertRaisesRegex(use_client.Rejected, "^output$"):
+                self.size(True)
+        wait.assert_called_once_with(0.02)
+        self.assertEqual(self.outside.read_bytes(), b"unchanged")
+
     def test_pack_link_must_resolve_to_the_same_file_or_disappear(self):
         folder = self.root / "partial/.git/objects/pack"
         folder.mkdir(parents=True)

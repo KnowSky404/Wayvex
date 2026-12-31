@@ -154,12 +154,15 @@ def directory_size(root, *, git_running=False, deadline=None, proxy=None):
     total = entries = 0
     pending = [()]
     waited = False
+    recount = False
     if deadline is None:
         deadline = float("inf")
 
     def inspect(fd, parts, name):
         nonlocal waited
         info = os.lstat(name, dir_fd=fd)
+        if not git_running or recount:
+            return info
         # Git unlinks a temporary file and probes symlink support during
         # init. All transient entries share one bounded wait per scan.
         probe = stat.S_ISLNK(info.st_mode) and info.st_nlink <= 1
@@ -167,7 +170,7 @@ def directory_size(root, *, git_running=False, deadline=None, proxy=None):
         installing = (stat.S_ISREG(info.st_mode) and info.st_nlink == 2
                       and parts == ("partial", ".git", "objects", "pack")
                       and PACK_ENTRY.fullmatch(name))
-        if git_running and (probe or unlinked or installing):
+        if probe or unlinked or installing:
             if not waited:
                 check(deadline, proxy)
                 time.sleep(min(0.02, max(0, deadline - time.monotonic())))
@@ -210,9 +213,13 @@ def directory_size(root, *, git_running=False, deadline=None, proxy=None):
                         continue
                     raise
                 if info is None:
-                    # Discard a stale pack listing. One strict scan with no
-                    # transient exceptions or additional wait must succeed.
-                    return directory_size(root, deadline=deadline, proxy=proxy)
+                    # Discard every subtotal and start over once. Git can
+                    # still remove locks during this pass, but no link or
+                    # unlinked file gets another grace period.
+                    recount = True
+                    total = entries = 0
+                    pending = [()]
+                    break
                 if stat.S_ISDIR(info.st_mode):
                     pending.append((*parts, child.name))
                 elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
