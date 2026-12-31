@@ -8,7 +8,7 @@
 | --- | --- |
 | 在本机验证两种入口 | 按第一节构建和运行隔离测试。无需 VPS、Tailscale、SSH 或真实账号。 |
 | 检查网页、下载文件或读取 Git 仓库 | 在受信任的单用户机器上使用 `pilot 4`。需要已授权的 HTTPS 上游和明确的网站列表。 |
-| 先验证两机 HTTPS 下载 | 按[两机指南](TWO_HOST.zh-CN.md)离线准备自有 VPS 源站，再单独核验联网许可。 |
+| 先验证两机 HTTPS 下载 | 按[两机指南](TWO_HOST.zh-CN.md)分别一键准备 VPS 和[测试机](TWO_HOST.zh-CN.md#测试机一键准备)，实机启动另需核验许可。 |
 | 验证固定地址或自有 VPS 的实际出口 | 参照[固定地址模式](README.md#experimental-tcp-pilot)和[两机试验要求](../docs/specs/network-pilot.md#p5--evidence-go-decision-and-rollback)，分别核实两端计数和权限。 |
 
 ## 本机自测

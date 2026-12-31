@@ -7,7 +7,8 @@ case ${HOME-} in
 esac
 case ${1-} in
     vps) script=vps.py ;;
-    *) echo 'Usage: ./proxy/two-host vps --check | prepare NEW_STATE | serve STATE' >&2; exit 2 ;;
+    client) script=trial_client.py ;;
+    *) echo 'Usage: ./proxy/two-host {vps|client} COMMAND ...' >&2; exit 2 ;;
 esac
 shift
 if ! command -v python3 >/dev/null; then
