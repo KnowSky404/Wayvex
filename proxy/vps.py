@@ -1,8 +1,12 @@
-"""Prepare a private two-host HTTPS origin. See TWO_HOST.zh-CN.md."""
+"""Prepare or serve a private two-host HTTPS origin. See TWO_HOST.zh-CN.md."""
 
 import os
 from pathlib import Path
+import resource
+import select
+import socket
 import sys
+import time
 
 if __name__ == "__main__" and sys.version_info < (3, 11):
     print("HOLD stage=python-3.11", file=sys.stderr)
@@ -10,6 +14,9 @@ if __name__ == "__main__" and sys.version_info < (3, 11):
 
 try:
     import ssl
+    from prepare_client import read_input
+    from trial_gate import authorize, consume, load_state
+    import trial_origin
     from trial_material import decode, fixture, issue, verify_key
     from trial_state import SetupError, cli, create_state, host_check, local_answers, sha
 except ImportError:
@@ -18,7 +25,7 @@ except ImportError:
     print("HOLD stage=python-3.11-cryptography-43", file=sys.stderr)
     sys.exit(3)
 
-USAGE = "./proxy/two-host vps --check | prepare NEW_STATE"
+USAGE = "./proxy/two-host vps --check | prepare NEW_STATE | serve STATE"
 
 
 def port_permission():
@@ -64,8 +71,59 @@ def prepare(path):
     print(f"Prepared offline handoff_sha256={digest} live=HOLD")
 
 
+def serve(path):
+    expected, = local_answers("Independently confirmed decision SHA-256")
+    root, material = load_state(path)
+    decision = authorize(root, material, expected)
+    private = root / "origin.key"
+    identity = private.lstat()
+    key = read_input(private, 512)
+    context = tls_context(material, key)
+
+    def retire():
+        if (not os.path.samestat(private.lstat(), identity)
+                or read_input(private, 512) != key):
+            raise SetupError("key-changed")
+        private.unlink()
+
+    counts = trial_origin.Counts()
+    started = time.monotonic()
+    status = "HOLD"
+    try:
+        window = consume(root, decision, retire=retire)
+        del key
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            window.remaining()
+            try:
+                listener.bind((material.origin, 443))
+            except OSError:
+                raise SetupError("origin-bind") from None
+            if listener.getsockname() != (material.origin, 443):
+                raise SetupError("origin-endpoint")
+            window.remaining()
+            listener.listen(1)
+            window.remaining()
+            # Do not keep a bound socket waiting on a full output pipe.
+            if sys.stdout is None or not select.select([], [1], [], 0)[1]:
+                raise SetupError("origin-ready")
+            print("VPS ready", flush=True)
+            try:
+                trial_origin.serve(listener, context, material, window, counts)
+            except OSError:
+                raise SetupError("origin-transport") from None
+        window.remaining()
+        if counts != trial_origin.Counts(2, 2, 2, 2):
+            raise SetupError("origin-counts")
+        status = "OK"
+    finally:
+        elapsed = int((time.monotonic() - started) * 1000)
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        print(f"Origin result={status} tcp={counts.tcp} tls={counts.tls} requests={counts.requests} "
+              f"writes={counts.writes} elapsed_ms={elapsed} peak_kib={peak}", flush=True)
+
+
 def main(argv):
-    if argv != ["--check"] and not (len(argv) == 2 and argv[0] == "prepare"):
+    if argv != ["--check"] and not (len(argv) == 2 and argv[0] in ("prepare", "serve")):
         print(USAGE, file=sys.stderr)
         return 2
     host_check()
@@ -73,8 +131,10 @@ def main(argv):
     if argv == ["--check"]:
         tls_context(*fixture())
         print("Offline prerequisites OK bind=unknown live=HOLD")
-    else:
+    elif argv[0] == "prepare":
         prepare(Path(argv[1]))
+    else:
+        serve(Path(argv[1]))
     return 0
 
 

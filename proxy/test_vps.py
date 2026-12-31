@@ -95,6 +95,24 @@ class Offline(unittest.TestCase):
         self.invoke(self.cmd, ANSWERS, 3)
         self.assertTrue(key == (self.root / "origin.key").read_bytes())
 
+    def test_serve_requires_current_independently_confirmed_decision(self):
+        from test_trial_decision import record
+
+        self.invoke(self.cmd, ANSWERS, 0)
+        data = (self.root / "handoff.txt").read_bytes()
+        expired = record(handoff=hashlib.sha256(data).hexdigest())
+        digest = hashlib.sha256(expired).hexdigest().encode() + b"\n"
+        cmd = LAUNCH + ["serve", self.root]
+        self.invoke(cmd, digest, 3)
+        path = self.root / "decision.txt"
+        path.write_bytes(expired)
+        path.chmod(0o600)
+        self.invoke(cmd, digest, 3)
+        self.invoke(cmd, b"0" * 64 + b"\n", 3)
+        self.invoke(cmd + ["extra"], digest, 2)
+        self.assertTrue((self.root / "origin.key").exists())
+        self.assertFalse((self.root / "used").exists())
+
     def test_reject_malformed_input_and_redact(self):
         for data in (b"", ANSWERS[:-1], ANSWERS + b"extra\n", ANSWERS.replace(b"\n", b"\r\n"),
                      ANSWERS.replace(b"private", b"public"), b"x" * 205, b"\xff\none\ntwo\n",
