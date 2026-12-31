@@ -51,6 +51,48 @@
 交接文件摘要与下载内容摘要不同。不要把交接文件、地址、密钥或实际审批记录放进仓库、
 聊天、工单或公共 PR。不要复制整个工作目录。
 
+## 测试机一键准备
+
+先按[本机自测](CLIENTS.zh-CN.md#一键检查测试机)构建实验版。使用专用的可信源码树，
+运行期间不要改动或重建程序。保持目录归本人或系统所有，禁止组写入、其他用户写入和链接。
+要求可信的 `/usr/bin/curl`、`/usr/bin/strace`，可跟踪自己启动的进程，并允许使用 pidfd。
+实验版固定在 `proxy/target/pilot/debug/wayvex`，工具不下载依赖、不执行其他路径提供的程序。
+
+在测试机上首次操作时，先建一个私有收件目录。可以提前检查两个配置能否通过校验。
+
+```sh
+umask 077
+mkdir -m 700 "$HOME/wvx-in"
+./proxy/two-host client --check
+```
+
+将 VPS 的 `handoff.txt` 原样放入 `$HOME/wvx-in`，权限为 0400 或 0600，归本人所有，
+不使用链接。然后执行下面一条命令，按提示输入从独立渠道取得的交接文件 SHA-256。
+切勿用刚收到的文件自行计算出唯一的信任依据。输入不会回显。
+
+```sh
+./proxy/two-host client prepare "$HOME/wvx-client" "$HOME/wvx-in/handoff.txt"
+```
+
+成功时显示 `Prepared offline profiles=2`、两个摘要和 `live=HOLD`。
+把 `binary_sha256` 与本机自测时保存的实验版摘要核对。进入实际试验前务必核验构建来源。
+脚本对相同的已打开程序运行 `pilot-check` 和 `pilot-inspect`，两个入口只允许直达交接文件中的
+唯一地址。HTTPS 用 `pilot 1`，SOCKS5 TCP 用不带 DNS 的 `pilot 2`，默认拒绝其他目标。
+本步没有试绑、联网、验证端口可用性或建立真实连接，也没有启动 curl 或跟踪进程。
+
+新建的 `$HOME/wvx-client` 中保留交接文件、`handoff.sha256`、`binary.sha256`、
+`listeners.txt` 和未批准的 `decision.txt`。监听端口从本次新证书离线选取。
+按 `listeners.txt` 在本机独立核对防火墙，只允许应用访问对应的 127.0.0.1 端口，
+只允许代理到指定源站。两个端口都不对外开放。每个入口临时生成独立凭据，
+检查后销毁，使用时重新生成。禁止把临时配置当作常驻配置。
+
+- `pilot-build` 或 `pilot-file` 表示构建缺失或程序权限不合格。
+  `pilot-changed` 或 `pilot-digest` 表示程序改变，请重新核验源码和构建。
+- `handoff`、`handoff-changed` 或文件校验失败时，核实独立摘要、证书时效和路径权限。
+  `curl`、`strace` 或 `child-supervision` 表示工具或内核支持不符合要求。
+- 强制退出后先核对本次进程已经结束，再核实并清理本次遗留的 `/tmp/wv-pair-*`。
+  不要清理其他任务的文件。重新试验须使用新目录和新的审批。
+
 ## 实机前的单次决定
 
 两端准备完毕后，按 [P5](../docs/specs/network-pilot.md#p5--evidence-go-decision-and-rollback)
