@@ -63,15 +63,51 @@ class ClientGuards(unittest.TestCase):
             launch.assert_not_called()
             self.assertEqual(list(root.iterdir()), [])
 
-    def test_failed_git_and_timeout_leave_no_helpers(self):
+    def run_observer(self):
         # A separate observer can detect even an already-dead orphan, without
         # changing the test runner's child handling or relying on PID 1.
-        result = subprocess.run(
-            [sys.executable, "-B", "-W", "error", "-c",
-             "from pilot_clients import ClientGuards; ClientGuards().observe_git()", BINARY],
-            cwd=Path(__file__).parent, capture_output=True, timeout=18)
-        self.assertTrue(result.returncode == 0 and not result.stdout and not result.stderr,
-                        "isolated Git cleanup check failed")
+        command = [sys.executable, "-B", "-W", "error", "-c",
+                   "from pilot_clients import ClientGuards; ClientGuards().observe_git()", BINARY]
+        deadline = time.monotonic() + 18
+        interrupted = False
+        # Keep the scratch directory under the runner's ownership even if
+        # the observer fails to finish within the hard limit.
+        with (tempfile.TemporaryDirectory() as scratch,
+              subprocess.Popen(command, cwd=Path(__file__).parent, start_new_session=True,
+                               env={"TMPDIR": scratch, "PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"},
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as observer):
+            while True:
+                try:
+                    out, err = observer.communicate(timeout=deadline - time.monotonic())
+                    break
+                except KeyboardInterrupt:
+                    # Give the observer its original window to reap its own
+                    # children and remove their private files before exiting.
+                    interrupted = True
+                except subprocess.TimeoutExpired:
+                    observer.kill()
+                    observer.wait()
+                    self.fail("isolated Git cleanup check timed out")
+            if interrupted:
+                raise KeyboardInterrupt
+            self.assertTrue(observer.returncode == 0 and not out and not err,
+                            "isolated Git cleanup check failed")
+            self.assertFalse(any(Path(scratch).iterdir()), "observer left temporary files")
+
+    def test_observer_keeps_its_deadline_across_interrupts(self):
+        with (patch.object(subprocess, "Popen") as launch,
+              patch.object(time, "monotonic", side_effect=[0, 1, 2, 3])):
+            observer = launch.return_value.__enter__.return_value
+            observer.communicate.side_effect = [KeyboardInterrupt, KeyboardInterrupt, (b"", b"")]
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_observer()
+            self.assertTrue(launch.call_args.kwargs["start_new_session"])
+            waits = [call.kwargs["timeout"] for call in observer.communicate.call_args_list]
+            self.assertEqual(waits, [17, 16, 15])
+            observer.kill.assert_not_called()
+
+    def test_failed_git_and_timeout_leave_no_helpers(self):
+        self.run_observer()
 
     def observe_git(self):
         self.assertEqual(ctypes.CDLL(None).prctl(36, 1, 0, 0, 0), 0)  # PR_SET_CHILD_SUBREAPER
