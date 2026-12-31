@@ -377,6 +377,25 @@ u.subprocess.Popen = observed
                     process.terminate()
                     process.wait(timeout=5)
 
+    def test_inherited_child_ignore_cannot_mask_failure(self):
+        # Emulate a launcher that ignores SIGCHLD. Observe a known nonzero
+        # exit without ever signaling a group whose leader was auto-reaped.
+        code = """
+import signal, subprocess, sys, use_client as u
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+def observe(*_):
+    child = subprocess.Popen([sys.executable, "-B", "-c", "raise SystemExit(42)"], env={})
+    if child.wait() == 42 and signal.getsignal(signal.SIGCHLD) == signal.SIG_DFL:
+        raise u.Rejected("child-failed")
+    return "unexpected"
+u.run = observe
+sys.exit(u.main(sys.argv[1:]))
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", code, BINARY, self.source, "head", FILE_URL],
+                                cwd=TOOL.parent, capture_output=True, env=self.env, timeout=5)
+        self.completed(result, 3)
+        self.assertTrue(result.stderr == b"task rejected stage=child-failed\n")
+
     def test_interrupt_during_file(self):
         self.interrupted("download")
 

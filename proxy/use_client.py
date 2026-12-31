@@ -355,6 +355,9 @@ def main(argv):
         print("Usage: use_client.py PILOT INPUT head|download|ref|clone URL [NEW_DIR]", file=sys.stderr)
         return 2
     os.umask(0o077)
+    # A launcher may ignore SIGCHLD across exec. Keep every leader waitable
+    # so its PID stays reserved and client failures retain their exit code.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     signal.signal(signal.SIGHUP, cancel)
