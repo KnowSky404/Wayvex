@@ -72,3 +72,42 @@ Keep CONNECT status separate from the final response. No raw traffic,
 addresses from results or secrets in logs. A separate approved scope is
 required for any other target or method. Revert the exception to withdraw
 this permission. No release or deployment changes.
+
+## Run the managed check manually
+
+These commands target the managed path only. They require a trusted,
+isolated Linux host, Python 3.11 or newer, cryptography, the platform
+trust store and an operator-verified `HTTPS_PROXY` (HTTP, no credentials).
+Do not set this variable to an arbitrary server. Use the exact reviewed
+pilot executable and source checkout. Stop if the environment or binary
+differs from the reviewed inputs.
+
+First complete [pilot acceptance](../../proxy/README.md#experimental-tcp-pilot)
+including the long test. From the repository root, check the adapter and
+client against isolated synthetic peers. Neither test below uses an
+external network.
+
+```sh
+pilot=proxy/target/pilot/debug/wayvex
+python3 -B proxy/test_managed_check.py
+python3 -B proxy/test_public_check.py "$pilot" -f
+```
+
+After confirming S1–S3, run the baseline once.
+
+```sh
+python3 -B proxy/public_check.py "$pilot" --managed-baseline
+```
+
+Only after baseline success, run the pilot once as a separate action.
+
+```sh
+python3 -B proxy/public_check.py "$pilot" --managed-wayvex
+```
+
+Compare the binary and script digests in that order. Require verified
+TLS, final 2xx, successful cleanup and exit 0 for each command. A failed
+check exits nonzero. Stop and inspect the reported stage. Do not retry
+on that build. The credential and listener certificate are ephemeral.
+The test adapter connects to the platform, so Wayvex itself needs only
+the one loopback grant. No general-purpose forwarding service remains.
