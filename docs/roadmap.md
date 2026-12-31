@@ -33,9 +33,10 @@ reads v1 policy files.
 
 Start with [controlled direct TCP](specs/network-pilot.md) on an explicitly
 selected experimental build. After isolated verification, require separate
-approval for each owned private and public trial. Next evaluate DNS, remote
-proxy egress, everyday clients, protocol extensions, TUN and signed release
-in that order. These are development priorities. Existing Alpha builds
+approval for each owned private and public trial. Next implement
+[DNS, remote proxy egress and everyday client tests](specs/pilot-routing.md)
+in order. Prioritize HTTPS and SOCKS5 TCP in ordinary applications.
+Hold new protocols and TUN pending separate scope and review. Existing Alpha builds
 and their restrictions stay unchanged.
 
 ## Planned outcomes
