@@ -429,6 +429,7 @@ class Tasks(PreparedFixture):
     def setUp(self):
         super().setUp()
         self.output = self.root / "result"
+        self.sha256 = None
         self.trap = self.enterContext(listen())
         hostile = "http://127.0.0.1:" + str(self.trap.getsockname()[1])
         (self.root / ".curlrc").write_text(f"proxy = {hostile}\n")
@@ -456,6 +457,8 @@ class Tasks(PreparedFixture):
         command.extend([BINARY, self.source, action, url])
         if action in ("clone", "download"):
             command.append(self.output)
+        if action == "download" and self.sha256 is not None:
+            command.extend(["--sha256", self.sha256])
         return command
 
     def completed(self, result, code, keep=False):
@@ -491,7 +494,8 @@ class Tasks(PreparedFixture):
                     clients += _check_calls(trace, self.listen[1])
             return result, clients, gateways
 
-    def task(self, action, reply=None, *, expected=0, stage=None, url=None, change="", untrusted=False, keep=False):
+    def task(self, action, reply=None, *, expected=0, stage=None, url=None, change="", untrusted=False,
+             keep=False, received=False):
         self.reservation.close()
         future = self.pool.submit(self.invoke_task, action, url, change=change)
         count = 0
@@ -501,7 +505,7 @@ class Tasks(PreparedFixture):
             count += 1
             self.assertIsNotNone(reply, "unexpected gateway attempt")
             self.assertLessEqual(count, 4)
-            with self.tunnel(failed_handshake=untrusted, check_success=expected == 0):
+            with self.tunnel(failed_handshake=untrusted, check_success=expected == 0 or received):
                 with self.target.accept()[0] as raw:
                     raw.settimeout(5)
                     if untrusted:
@@ -520,7 +524,7 @@ class Tasks(PreparedFixture):
                             packet = reply
                         if action == "head":
                             send_short_reply(tls, packet)
-                        elif action == "download" and expected == 3:
+                        elif action == "download" and expected == 3 and not received:
                             send_short_reply(tls, packet, rejected_download=True)
                         else:
                             tls.sendall(packet)
@@ -577,6 +581,139 @@ class Tasks(PreparedFixture):
     def test_socks5h_download_ref_and_clone(self):
         self.socks()
         self.successful()
+
+    def test_expected_digest_per_listener_failure_and_recovery(self):
+        digest = hashlib.sha256(BODY).hexdigest()
+        for index in range(2):
+            if index:
+                self.socks()
+            self.output = self.root / f"verified-{index}"
+            self.sha256 = "0" * 64
+            self.task("download", response(), received=True, expected=3, stage="digest")
+            self.sha256 = digest.upper()
+            data = self.task("download", response(), keep=True)
+            self.assertEqual(data, f"status=200 bytes={len(BODY)} sha256={digest}\n".encode())
+            self.assertTrue((self.output / "file.bin").read_bytes() == BODY)
+
+    def test_invalid_confirmation_before_any_dial(self):
+        for action in ("download", "clone"):
+            base = self.command(action, change="u.run = lambda *args: sys.exit(91)")[:-1]
+            for tail in (["--sha256"], [self.output, "--sha256"], ["--sha256", "a" * 64],
+                         ["--sha256", "--sha256", "a" * 64]):
+                result = subprocess.run(base + tail, cwd=TOOL.parent, env=self.env, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertTrue(result.stderr.startswith(b"Usage: ") and not result.stdout)
+        for invalid in ("", "z" * 64, "a" * 63, "a" * 65, "a" * 64 + "\n", "--insecure"):
+            self.sha256 = invalid
+            self.task("download", expected=3, stage="digest")
+        for action in ("head", "ref", "clone"):
+            command = self.command(action) + ["--sha256", "0" * 64]
+            result = subprocess.run(command, cwd=TOOL.parent, env=self.env, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn(b"origin.test", result.stderr)
+
+    def test_change_across_listener_shutdown_is_not_published(self):
+        shutdown = """
+original = u.listener
+@u.contextmanager
+def replace(*args):
+    with original(*args) as proxy:
+        yield proxy
+    path = u.Path(sys.argv[-1]) / "partial"
+"""
+        changes = (
+            '    with path.open("r+b") as data:\n        data.write(b"X")',
+            '    copy = path.with_name("copy")\n    copy.write_bytes(path.read_bytes())\n    copy.replace(path)',
+        )
+        for index, change in enumerate(changes):
+            if index:
+                self.socks()
+            self.task("download", response(), received=True, expected=3, stage="output",
+                      change=shutdown + change + "\nu.listener = replace", keep=bool(index))
+            if index:
+                self.assertEqual(list(self.output.iterdir()), [self.output / "partial"])
+                self.assertTrue((self.output / "partial").read_bytes() == BODY)
+
+    def test_recheck_after_publish_and_interrupt(self):
+        committed = """
+original = u.promote
+def inject(fd):
+    original(fd)
+"""
+        damage = '    with (u.Path(sys.argv[-1]) / "file.bin").open("r+b") as out: out.write(b"X")'
+        self.task("download", response(), received=True, expected=3, stage="output",
+                  change=committed + damage + "\nu.promote = inject")
+        self.socks()
+        self.task("download", response(), received=True, expected=130, stage="interrupted",
+                  change=committed + "    u.os.kill(u.os.getpid(), u.signal.SIGTERM)\nu.promote = inject")
+
+        close_pin = """
+import fcntl
+original_close = u.os.close
+def closing(fd):
+    mode = fcntl.fcntl(fd, fcntl.F_GETFL) & u.os.O_ACCMODE
+    is_pin = mode == u.os.O_WRONLY and u.os.readlink(f"/proc/self/fd/{fd}").endswith("/file.bin")
+    original_close(fd)
+    if is_pin:
+        u.os.kill(u.os.getpid(), u.signal.SIGTERM)
+u.os.close = closing
+"""
+        self.task("download", response(), received=True, expected=130, stage="interrupted", change=close_pin)
+
+        close_directory = """
+import fcntl
+original_close = u.os.close
+target = u.Path(sys.argv[-3])
+def closing(fd):
+    folder = (not fcntl.fcntl(fd, fcntl.F_GETFL) & u.os.O_PATH
+              and u.os.readlink(f"/proc/self/fd/{fd}") == str(target))
+    original_close(fd)
+    if folder and (target / "file.bin").is_file():
+        (target / "file.bin").write_bytes(b"wrong")
+u.os.close = closing
+"""
+        self.sha256 = hashlib.sha256(BODY).hexdigest()
+        self.task("download", response(), received=True, expected=3, stage="output", change=close_directory)
+
+    def test_cannot_replace_existing_name(self):
+        private = self.root / "private-output"
+        private.mkdir(mode=0o700)
+        (private / "partial").write_bytes(b"new")
+        (private / "file.bin").write_bytes(b"old")
+        fd = os.open(private, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.assertRaisesRegex(use_client.Rejected, "^output$"):
+                use_client.promote(fd)
+        finally:
+            os.close(fd)
+        self.assertEqual((private / "partial").read_bytes(), b"new")
+        self.assertEqual((private / "file.bin").read_bytes(), b"old")
+
+        collision = """
+original = u.promote
+def inject(fd):
+    (u.Path(sys.argv[-1]) / "file.bin").write_bytes(b"keep this")
+    original(fd)
+u.promote = inject
+"""
+        self.task("download", response(), received=True, expected=3, stage="output", change=collision, keep=True)
+        self.assertEqual(list(self.output.iterdir()), [self.output / "file.bin"])
+        self.assertEqual((self.output / "file.bin").read_bytes(), b"keep this")
+
+        replace_before_curl = """
+execute = u.execute
+def exchange(*args, **kwargs):
+    path = u.Path(sys.argv[-1]) / "partial"
+    path.unlink()
+    path.write_bytes(b"unrelated")
+    return execute(*args, **kwargs)
+u.execute = exchange
+"""
+        self.socks()
+        self.output = self.root / "replaced"
+        self.task("download", response(), received=True, expected=3, keep=True, change=replace_before_curl)
+        self.assertEqual(list(self.output.iterdir()), [self.output / "partial"])
+        self.assertTrue((self.output / "partial").read_bytes() == b"unrelated")
 
     def test_gateway_shutdown_cannot_mask_a_client_failure(self):
         forward = self.forward_site
