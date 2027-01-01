@@ -115,6 +115,38 @@ class DecisionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^decision-bandwidth$"):
                 checked(record(bandwidth_bps=rate))
 
+    def test_future_plan_never_authorizes_a_run(self):
+        for scope in ("private", "public"):
+            data = record(scope)
+            args = data, sha256(data).hexdigest(), scope, HANDOFF, START + 300
+            for now in (START - 1000, START - .01, START, START + 299.99):
+                plan = trial.preview(*args, now)
+                self.assertEqual(plan, trial.Plan(BINARY, REVISION, START, START + 300))
+                self.assertNotIsInstance(plan, trial.Decision)
+                self.assertFalse(hasattr(plan, "digest"))
+                self.assertNotIn(BINARY, repr(plan))
+                with self.assertRaises(FrozenInstanceError):
+                    plan.start = 0
+                if now < START:
+                    with self.assertRaisesRegex(ValueError, "^decision-window$"):
+                        trial.parse(*args, now)
+                else:
+                    self.assertIsInstance(trial.parse(*args, now), trial.Decision)
+
+    def test_preview_still_checks_approval_bindings_and_cutoff(self):
+        def preflight(data, now=START - 1, expiry=START + 300, handoff=HANDOFF, expected=None):
+            return trial.preview(data, expected or sha256(data).hexdigest(), "private", handoff, expiry, now)
+
+        for data in (trial.hold("private", HANDOFF, BINARY), record(decision="HOLD"), record("public"),
+                     record(code="HOLD"), record(end="2024-01-01T00:05:01Z"), record(binary="x" * 64),
+                     record(start="2024-01-01T00:05:00Z"), record(start="2023-02-29T00:00:00Z")):
+            with self.assertRaises(ValueError):
+                preflight(data, expiry=START + 600)
+        for bad in (dict(now=START + 300), dict(now=float("nan")), dict(now=True),
+                    dict(expiry=START + 299), dict(handoff=BINARY), dict(expected=BINARY)):
+            with self.assertRaises(ValueError):
+                preflight(record(), **bad)
+
     def test_active_window_and_material_expiry(self):
         checked(record(), now=START + 299.99)
         checked(record(end="2024-01-01T00:00:01Z"), now=START + 0.5, expiry=START + 1)

@@ -63,8 +63,18 @@ def _seconds(value):
     return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
-def parse(data: bytes, expected: str, scope: str, handoff: str, expiry: float, now: float) -> Decision:
-    """Validate a record against independently supplied digests and UTC epoch seconds."""
+@dataclass(frozen=True, repr=False, slots=True)
+class Plan:
+    """Local checks only. No decision digest or authority to consume a run."""
+
+    binary: str
+    revision: str
+    start: int
+    end: int
+
+
+def preview(data: bytes, expected: str, scope: str, handoff: str, expiry: float, now: float) -> Plan:
+    """Check a confirmed record without requiring the window to have opened."""
     if (type(data) is not bytes or not 0 < len(data) <= LIMIT
             or not _digest(expected) or sha256(data).hexdigest() != expected):
         raise ValueError("decision-digest")
@@ -96,6 +106,14 @@ def parse(data: bytes, expected: str, scope: str, handoff: str, expiry: float, n
 
     start, end = _utc(fields["start"]), _utc(fields["end"])
     if (not _seconds(now) or not _seconds(expiry) or not 1 <= end - start <= 300
-            or not start <= now < end <= expiry):
+            or not now < end <= expiry):
         raise ValueError("decision-window")
-    return Decision(scope, handoff, fields["binary"], fields["revision"], start, end, expected)
+    return Plan(fields["binary"], fields["revision"], start, end)
+
+
+def parse(data: bytes, expected: str, scope: str, handoff: str, expiry: float, now: float) -> Decision:
+    """Only an active window can yield the decision needed by the live commands."""
+    plan = preview(data, expected, scope, handoff, expiry, now)
+    if not plan.start <= now < plan.end:
+        raise ValueError("decision-window")
+    return Decision(scope, handoff, plan.binary, plan.revision, plan.start, plan.end, expected)
