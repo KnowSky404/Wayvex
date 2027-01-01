@@ -18,7 +18,7 @@ TARGET = ROOT / "proxy/target/pilot"
 PILOT = TARGET / "debug/wayvex"
 TCP = (("pilot_origin", 4), ("pilot_socks", 6))
 DAILY = (("pilot_clients", 12), ("pilot_site_clients", 10),
-         ("test_prepare_client", 11), ("test_use_client", 35))
+         ("test_prepare_client", 11), ("test_use_client", 40))
 REPEAT = (("pilot_repeat", 2),)
 USAGE = "python3 -B proxy/quickstart.py [--tcp-only | --repeat] [--check | --fetch]"
 interrupted = False

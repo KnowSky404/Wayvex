@@ -326,6 +326,8 @@ sys.exit(c.main(sys.argv[1:]))
                 code, out, err = await self.command(peer, mode)
                 self.assertEqual(code, 0, mode)
                 self.assertTrue(not err, "unexpected client diagnostic")
+                helper = Path(__file__).with_name("client_download.py")
+                self.assertIn(f"sha256={cli.digest(helper)}".encode(), out.splitlines())
                 self.assertTrue(out.endswith(f"status=200 header_bytes={len(OK)} cleanup=ok\n".encode()))
         self.assertEqual((self.connections, self.requests), (3, 3))
 

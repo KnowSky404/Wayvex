@@ -333,6 +333,23 @@ for the clients and gateway.
 | `ref` | The advertised HEAD object ID. No account prompts or token handling. |
 | `clone` | The HEAD commit ID of a depth-one, single-branch smart HTTPS clone in `repo`. |
 
+For downloads you can require a separately trusted SHA-256 before the
+helper publishes the file. Append `--sha256 "$expected"` after the new
+output directory. Use exactly 64 ASCII hex digits in either case. The
+digest is visible in process arguments. Use a public checksum obtained
+independently. Only the helper reads this option. A malformed value
+blocks startup and a mismatch rejects the transfer with stage `digest`.
+The output directory cannot be the bare option `--sha256`. Spell a
+literal directory of that name as `./--sha256`. Failed downloads remove
+only their own file. Investigate any unexpected entries left in the directory.
+
+Downloads require Linux procfs and a filesystem and C library supporting
+`renameat2` with `RENAME_NOREPLACE`. The helper verifies file identity,
+size and digest before and after listener shutdown and checks the final
+name after the rename. Keep the directory private with no other writers.
+Use the file only after a clean exit and a matching result. Without an
+expected digest the reported hash still needs an independent comparison.
+
 Use a new output directory under a private 0700 parent. Partial transfers
 are never named `file.bin` or `repo`. Clones have no checkout, templates,
 hooks, submodules or retained remote. A non-smart advertisement can cause
