@@ -16,6 +16,7 @@ try:
     from prepare_client import read_input
     from trial_gate import authorize, consume, load_state
     import trial_origin
+    from trial_preflight import verify as verify_plan
     from trial_result import metrics, publish
     from trial_material import decode, fixture, issue, verify_key
     from trial_state import SetupError, cli, create_state, host_check, local_answers, sha
@@ -25,7 +26,7 @@ except ImportError:
     print("HOLD stage=python-3.11-cryptography-43", file=sys.stderr)
     sys.exit(3)
 
-USAGE = "./proxy/two-host vps --check | prepare NEW_STATE | serve STATE"
+USAGE = "./proxy/two-host vps --check | prepare NEW_STATE | verify STATE | serve STATE"
 
 
 def port_permission():
@@ -69,6 +70,10 @@ def prepare(path):
     create_state(path, {"origin.key": key, "handoff.txt": data,
                         "handoff.sha256": (digest + "\n").encode("ascii")})
     print(f"Prepared offline handoff_sha256={digest} live=HOLD")
+
+
+def check_origin(root, material, _plan):
+    tls_context(material, read_input(root / "origin.key", 512))
 
 
 def serve(path):
@@ -129,7 +134,7 @@ def serve(path):
 
 
 def main(argv):
-    if argv != ["--check"] and not (len(argv) == 2 and argv[0] in ("prepare", "serve")):
+    if argv != ["--check"] and not (len(argv) == 2 and argv[0] in ("prepare", "verify", "serve")):
         print(USAGE, file=sys.stderr)
         return 2
     host_check()
@@ -139,6 +144,8 @@ def main(argv):
         print("Offline prerequisites OK bind=unknown live=HOLD")
     elif argv[0] == "prepare":
         prepare(Path(argv[1]))
+    elif argv[0] == "verify":
+        verify_plan(Path(argv[1]), "vps", check_origin)
     else:
         serve(Path(argv[1]))
     return 0
