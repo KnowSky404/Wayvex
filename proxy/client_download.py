@@ -103,6 +103,19 @@ def _hash(fd, remaining, check):
     return result.hexdigest()
 
 
+@dataclass(repr=False)
+class Reservation:
+    fd: int
+    verified: tuple | None = None
+
+    def confirm(self, snapshot: Snapshot):
+        # Keep the stamp from content verification through the final close.
+        current = _stamp(_io(os.fstat, self.fd))
+        if Snapshot(snapshot.sha256, *current) != snapshot:
+            raise DownloadError("output")
+        self.verified = current
+
+
 @contextmanager
 def reserve(root: Path, check):
     """Retain the created inode and never sweep an unexpected file on rollback."""
@@ -111,9 +124,11 @@ def reserve(root: Path, check):
     pin = _io(os.open, root / "partial", flags, 0o600)
     released = None
     try:
-        yield pin
-        # A handled signal, late write or close error still aborts the task.
-        released = _stamp(_io(os.fstat, pin))
+        pending = Reservation(pin)
+        yield pending
+        if pending.verified is None or _stamp(_io(os.fstat, pin)) != pending.verified:
+            raise DownloadError("output")
+        released = pending.verified
         _io(os.close, pin)
         check()
         if (not os.path.samestat(parent, _io(private_directory, root).lstat())

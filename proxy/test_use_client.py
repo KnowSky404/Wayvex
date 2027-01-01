@@ -660,6 +660,21 @@ u.os.close = closing
 """
         self.task("download", response(), received=True, expected=130, stage="interrupted", change=close_pin)
 
+        close_directory = """
+import fcntl
+original_close = u.os.close
+target = u.Path(sys.argv[-3])
+def closing(fd):
+    folder = (not fcntl.fcntl(fd, fcntl.F_GETFL) & u.os.O_PATH
+              and u.os.readlink(f"/proc/self/fd/{fd}") == str(target))
+    original_close(fd)
+    if folder and (target / "file.bin").is_file():
+        (target / "file.bin").write_bytes(b"wrong")
+u.os.close = closing
+"""
+        self.sha256 = hashlib.sha256(BODY).hexdigest()
+        self.task("download", response(), received=True, expected=3, stage="output", change=close_directory)
+
     def test_cannot_replace_existing_name(self):
         private = self.root / "private-output"
         private.mkdir(mode=0o700)
@@ -684,6 +699,21 @@ u.promote = inject
         self.task("download", response(), received=True, expected=3, stage="output", change=collision, keep=True)
         self.assertEqual(list(self.output.iterdir()), [self.output / "file.bin"])
         self.assertEqual((self.output / "file.bin").read_bytes(), b"keep this")
+
+        replace_before_curl = """
+execute = u.execute
+def exchange(*args, **kwargs):
+    path = u.Path(sys.argv[-1]) / "partial"
+    path.unlink()
+    path.write_bytes(b"unrelated")
+    return execute(*args, **kwargs)
+u.execute = exchange
+"""
+        self.socks()
+        self.output = self.root / "replaced"
+        self.task("download", response(), received=True, expected=3, keep=True, change=replace_before_curl)
+        self.assertEqual(list(self.output.iterdir()), [self.output / "partial"])
+        self.assertTrue((self.output / "partial").read_bytes() == b"unrelated")
 
     def test_gateway_shutdown_cannot_mask_a_client_failure(self):
         forward = self.forward_site

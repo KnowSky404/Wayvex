@@ -18,6 +18,7 @@ import time
 if __name__ == "__main__" and len(sys.argv) not in (3, 4):
     sys.exit("Usage: public_clients.py PILOT MODE [TRUST_SHA256]")
 
+import client_download
 import client_identity
 import https_loopback
 import loopback
@@ -306,7 +307,7 @@ def main(argv):
         print(f"path=managed mode={mode.removeprefix('--managed-')}")
         for path in (BINARY, CURL, STRACE, Path(__file__), *(Path(mod.__file__) for mod in (
                 public_check, managed_check, public_gateway, use_client, prepare_client,
-                client_identity, pilot_client_tools, https_loopback, loopback))):
+                client_download, client_identity, pilot_client_tools, https_loopback, loopback))):
             print("sha256=" + digest(path))
         peer = managed_check.endpoint(os.environ["HTTPS_PROXY"])
         supervise_children()

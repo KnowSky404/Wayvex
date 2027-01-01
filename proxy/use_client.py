@@ -252,7 +252,7 @@ def reap(client):
             return
 
 
-def execute(args, home, deadline, *, proxy=None, config=None, output=None):
+def execute(args, home, deadline, *, proxy=None, config=None, output=None, pass_fds=()):
     check(deadline, proxy)
     env = {"PATH": PATH, "HOME": str(home), "XDG_CONFIG_HOME": str(home), "LC_ALL": "C",
            "GIT_CEILING_DIRECTORIES": str(home.parent), "GIT_CONFIG_NOSYSTEM": "1",
@@ -261,7 +261,7 @@ def execute(args, home, deadline, *, proxy=None, config=None, output=None):
     with tempfile.TemporaryFile(dir=home) as result:
         client = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=result,
                                   stderr=subprocess.DEVNULL, cwd=home, env=env,
-                                  start_new_session=True, preexec_fn=file_limit)
+                                  start_new_session=True, preexec_fn=file_limit, pass_fds=pass_fds)
         try:
             # Observe exit without releasing the group leader's PID. It must
             # remain reserved until the last signal to this group is sent.
@@ -321,20 +321,21 @@ def response(headers, download):
     return int(match[1]), length
 
 
-def curl(action, url, profile, home, proxy, deadline, output):
+def curl(action, url, profile, home, proxy, deadline, output, pending):
     download = action == "download"
     args = ["curl", "-q", "--config", profile.root / "curl.conf",
             "--suppress-connect-headers", "--dump-header", "-"]
     if download:
-        partial = output / "partial"
-        args.extend(["--max-filesize", str(LIMIT), "--output", partial])
+        # Write only to the reserved inode, even if the staging name changes.
+        args.extend(["--max-filesize", str(LIMIT), "--output", f"/proc/self/fd/{pending.fd}"])
     else:
         args.extend(["--head", "--output", os.devnull])
-    headers = execute([*args, "--url", url], home, deadline, proxy=proxy, output=output)
+    headers = execute([*args, "--url", url], home, deadline, proxy=proxy, output=output,
+                      pass_fds=(pending.fd,) if download else ())
     status, size = response(headers, download)
     if not download:
         return f"status={status}"
-    return inspect_file(partial, size, lambda: check(deadline, proxy))
+    return inspect_file(output / "partial", size, lambda: check(deadline, proxy))
 
 
 def promote(directory):
@@ -374,7 +375,7 @@ def finish_download(output, received, expected, deadline):
     finally:
         os.close(fd)
     active()
-    return f"status=200 bytes={final.size} sha256={final.sha256}"
+    return final
 
 
 def git(action, url, profile, home, proxy, deadline, output):
@@ -437,8 +438,8 @@ def destination(path, deadline, *, download=False):
     try:
         private_directory(root)
         if download:
-            with reserve(root, lambda: check(deadline)) as pin:
-                yield root, pin
+            with reserve(root, lambda: check(deadline)) as pending:
+                yield root, pending
         else:
             yield root, None
     except BaseException:
@@ -457,19 +458,21 @@ def run(binary, source, action, url, path, expected_digest=None):
     name = target(url)
     binary = binary.resolve(strict=True)
     source = private_directory(source)
-    with destination(path, deadline, download=action == "download") as (output, pin):
+    with destination(path, deadline, download=action == "download") as (output, pending):
         with tempfile.TemporaryDirectory(prefix="wv-", dir=source) as scratch:
             home = Path(scratch) / "home"
             home.mkdir(mode=0o700)
             profile = prepare(binary, source, Path(scratch) / "profile")
-            client = curl if action in ("head", "download") else git
-            kind = "curl" if client is curl else "git"
+            kind = "curl" if action in ("head", "download") else "git"
             expected = checked_settings(profile, kind)
             restrict(binary, profile, name)
             with listener(binary, profile, deadline) as proxy:
                 if checked_settings(profile, kind) != expected:
                     raise Rejected("settings")
-                result = client(action, url, profile, home, proxy, deadline, output)
+                if kind == "curl":
+                    result = curl(action, url, profile, home, proxy, deadline, output, pending)
+                else:
+                    result = git(action, url, profile, home, proxy, deadline, output)
             if action == "clone":
                 result = verified_clone(output, home, deadline)
         check(deadline)
@@ -480,9 +483,10 @@ def run(binary, source, action, url, path, expected_digest=None):
                 raise Rejected("output")
             check(deadline)
             if action == "download":
-                if not os.path.samestat(os.fstat(pin), partial.lstat()):
-                    raise Rejected("output")
-                return finish_download(output, result, expected_digest, deadline)
+                pending.confirm(result)
+                final = finish_download(output, result, expected_digest, deadline)
+                pending.confirm(final)
+                return f"status=200 bytes={final.size} sha256={final.sha256}"
             partial.rename(output / "repo")
         return result
 
