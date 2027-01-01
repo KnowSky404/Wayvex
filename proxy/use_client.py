@@ -18,7 +18,7 @@ import time
 
 from cryptography.exceptions import UnsupportedAlgorithm
 
-from client_download import LIMIT, DownloadError, digest, inspect_file
+from client_download import LIMIT, DownloadError, digest, inspect_file, reserve
 from prepare_client import (SetupError, new_directory, policy, prepare,
                             private_directory, read_input, write_private)
 
@@ -428,18 +428,25 @@ def verified_clone(output, home, deadline):
 
 
 @contextmanager
-def destination(path):
+def destination(path, deadline, *, download=False):
     if path is None:
-        yield None
+        yield None, None
         return
     root = new_directory(path)
     original = root.lstat()
     try:
         private_directory(root)
-        yield root
+        if download:
+            with reserve(root, lambda: check(deadline)) as pin:
+                yield root, pin
+        else:
+            yield root, None
     except BaseException:
         if os.path.samestat(original, root.lstat()):
-            shutil.rmtree(root)
+            if not download:
+                shutil.rmtree(root)
+            elif not os.listdir(root):
+                root.rmdir()
         raise
 
 
@@ -450,7 +457,7 @@ def run(binary, source, action, url, path, expected_digest=None):
     name = target(url)
     binary = binary.resolve(strict=True)
     source = private_directory(source)
-    with destination(path) as output:
+    with destination(path, deadline, download=action == "download") as (output, pin):
         with tempfile.TemporaryDirectory(prefix="wv-", dir=source) as scratch:
             home = Path(scratch) / "home"
             home.mkdir(mode=0o700)
@@ -473,6 +480,8 @@ def run(binary, source, action, url, path, expected_digest=None):
                 raise Rejected("output")
             check(deadline)
             if action == "download":
+                if not os.path.samestat(os.fstat(pin), partial.lstat()):
+                    raise Rejected("output")
                 return finish_download(output, result, expected_digest, deadline)
             partial.rename(output / "repo")
         return result
@@ -483,7 +492,8 @@ def main(argv):
     if len(argv) == 7 and argv[2] == "download" and argv[5] == "--sha256":
         expected_digest = argv[6]
         argv = argv[:5]
-    if len(argv) < 4 or len(argv) != {"head": 4, "download": 5, "ref": 4, "clone": 5}.get(argv[2]):
+    if (len(argv) < 4 or len(argv) != {"head": 4, "download": 5, "ref": 4, "clone": 5}.get(argv[2])
+            or len(argv) == 5 and str(argv[4]).rstrip("/") == "--sha256"):
         print("Usage: use_client.py PILOT INPUT head|download|ref|clone URL [NEW_DIR]\n"
               "       use_client.py PILOT INPUT download URL NEW_DIR --sha256 HEX", file=sys.stderr)
         return 2

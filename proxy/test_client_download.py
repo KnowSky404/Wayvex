@@ -176,6 +176,28 @@ class DownloadTests(unittest.TestCase):
             with patch("os.read", change), self.rejected():
                 self.inspect()
 
+    def test_change_during_read_descriptor_close(self):
+        original = os.close
+        for swap in (False, True):
+            self.file.write_bytes(b"abc")
+            self.file.chmod(0o600)
+            os.utime(self.file, (1, 2))
+            changed = False
+
+            def closing(fd):
+                nonlocal changed
+                regular = stat.S_ISREG(os.fstat(fd).st_mode)
+                original(fd)
+                if regular and not changed:
+                    changed = True
+                    if swap:
+                        self.file.unlink()
+                    self.file.write_bytes(b"xyz")
+
+            with patch("os.close", closing), self.rejected():
+                self.inspect()
+            self.assertTrue(changed)
+
     def test_cancellation_between_chunks_and_io_errors_close_fds(self):
         size = 1024 * 1024
         os.truncate(self.file, size)

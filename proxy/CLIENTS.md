@@ -339,6 +339,9 @@ output directory. Use exactly 64 ASCII hex digits in either case. The
 digest is visible in process arguments. Use a public checksum obtained
 independently. Only the helper reads this option. A malformed value
 blocks startup and a mismatch rejects the transfer with stage `digest`.
+The output directory cannot be the bare option `--sha256`. Spell a
+literal directory of that name as `./--sha256`. Failed downloads remove
+only their own file. Investigate any unexpected entries left in the directory.
 
 Downloads require Linux procfs and a filesystem and C library supporting
 `renameat2` with `RENAME_NOREPLACE`. The helper verifies file identity,

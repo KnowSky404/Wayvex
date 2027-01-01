@@ -103,6 +103,43 @@ def _hash(fd, remaining, check):
     return result.hexdigest()
 
 
+@contextmanager
+def reserve(root: Path, check):
+    """Retain the created inode and never sweep an unexpected file on rollback."""
+    parent = _io(root.lstat)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+    pin = _io(os.open, root / "partial", flags, 0o600)
+    released = None
+    try:
+        yield pin
+        # A handled signal, late write or close error still aborts the task.
+        released = _stamp(_io(os.fstat, pin))
+        _io(os.close, pin)
+        check()
+        if (not os.path.samestat(parent, _io(private_directory, root).lstat())
+                or _io(os.listdir, root) != ["file.bin"]
+                or _stamp(_io(os.lstat, root / "file.bin")) != released):
+            raise DownloadError("output")
+        check()
+    except BaseException:
+        if os.path.samestat(parent, root.lstat()):
+            for name in ("partial", "file.bin"):
+                entry = root / name
+                try:
+                    info = entry.lstat()
+                    # A closed descriptor no longer prevents inode reuse.
+                    ours = (os.path.samestat(info, os.fstat(pin)) if released is None
+                            else _stamp(info) == released)
+                    if ours:
+                        entry.unlink()
+                except FileNotFoundError:
+                    pass
+        raise
+    finally:
+        if released is None:
+            _io(os.close, pin)
+
+
 def inspect_file(path: Path, size: int, check) -> Snapshot:
     if type(size) is not int or not 0 <= size <= LIMIT:
         raise DownloadError("length")
@@ -131,4 +168,8 @@ def inspect_file(path: Path, size: int, check) -> Snapshot:
                     or _stamp(_io(os.fstat, parent)) != directory
                     or _io(_directory_stamp, root) != directory):
                 raise DownloadError("output")
+    # Recheck the name after closing the read and directory descriptors.
+    if (_io(_directory_stamp, root) != directory
+            or _stamp(_io(os.lstat, root / path.name)) != original):
+        raise DownloadError("output")
     return Snapshot(value, *original)

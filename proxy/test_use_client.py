@@ -596,6 +596,13 @@ class Tasks(PreparedFixture):
             self.assertTrue((self.output / "file.bin").read_bytes() == BODY)
 
     def test_invalid_confirmation_before_any_dial(self):
+        for action in ("download", "clone"):
+            base = self.command(action, change="u.run = lambda *args: sys.exit(91)")[:-1]
+            for tail in (["--sha256"], [self.output, "--sha256"], ["--sha256", "a" * 64],
+                         ["--sha256", "--sha256", "a" * 64]):
+                result = subprocess.run(base + tail, cwd=TOOL.parent, env=self.env, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertTrue(result.stderr.startswith(b"Usage: ") and not result.stdout)
         for invalid in ("", "z" * 64, "a" * 63, "a" * 65, "a" * 64 + "\n", "--insecure"):
             self.sha256 = invalid
             self.task("download", expected=3, stage="digest")
@@ -622,7 +629,10 @@ def replace(*args):
             if index:
                 self.socks()
             self.task("download", response(), received=True, expected=3, stage="output",
-                      change=shutdown + change + "\nu.listener = replace")
+                      change=shutdown + change + "\nu.listener = replace", keep=bool(index))
+            if index:
+                self.assertEqual(list(self.output.iterdir()), [self.output / "partial"])
+                self.assertTrue((self.output / "partial").read_bytes() == BODY)
 
     def test_recheck_after_publish_and_interrupt(self):
         committed = """
@@ -637,6 +647,19 @@ def inject(fd):
         self.task("download", response(), received=True, expected=130, stage="interrupted",
                   change=committed + "    u.os.kill(u.os.getpid(), u.signal.SIGTERM)\nu.promote = inject")
 
+        close_pin = """
+import fcntl
+original_close = u.os.close
+def closing(fd):
+    mode = fcntl.fcntl(fd, fcntl.F_GETFL) & u.os.O_ACCMODE
+    is_pin = mode == u.os.O_WRONLY and u.os.readlink(f"/proc/self/fd/{fd}").endswith("/file.bin")
+    original_close(fd)
+    if is_pin:
+        u.os.kill(u.os.getpid(), u.signal.SIGTERM)
+u.os.close = closing
+"""
+        self.task("download", response(), received=True, expected=130, stage="interrupted", change=close_pin)
+
     def test_cannot_replace_existing_name(self):
         private = self.root / "private-output"
         private.mkdir(mode=0o700)
@@ -650,6 +673,17 @@ def inject(fd):
             os.close(fd)
         self.assertEqual((private / "partial").read_bytes(), b"new")
         self.assertEqual((private / "file.bin").read_bytes(), b"old")
+
+        collision = """
+original = u.promote
+def inject(fd):
+    (u.Path(sys.argv[-1]) / "file.bin").write_bytes(b"keep this")
+    original(fd)
+u.promote = inject
+"""
+        self.task("download", response(), received=True, expected=3, stage="output", change=collision, keep=True)
+        self.assertEqual(list(self.output.iterdir()), [self.output / "file.bin"])
+        self.assertEqual((self.output / "file.bin").read_bytes(), b"keep this")
 
     def test_gateway_shutdown_cannot_mask_a_client_failure(self):
         forward = self.forward_site
